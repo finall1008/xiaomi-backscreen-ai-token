@@ -4,7 +4,7 @@
 
 ## 当前模块布局
 
-模块 id 为 `dev.finall.aitoken`，`version` 为 `0.6.2`，`versionCode` 为 `16`，声明 `network` / `storage`。Git 导入读取仓库根目录，手机不执行 npm：
+模块 id 为 `dev.finall.aitoken`，`version` 为 `0.7.0`，`versionCode` 为 `17`，声明 `network` / `storage`。Git 导入读取仓库根目录，手机不执行 npm：
 
 - [module.json](<../module.json>)
 - `card/`：编译后的经典卡片 JS（async/await 已转为生成器）与静态 assets
@@ -15,13 +15,13 @@
 
 运行时约定：
 
-- 背屏用 `bridge.net.request`；设置页的 MiMo / Cursor / Antigravity / OpenCode 请求也走原生桥，Codex / Kimi / DeepSeek 保持 WebView fetch。
+- 背屏用 `bridge.net.request`；设置页的 MiMo / Cursor / OpenCode 请求也走原生桥，Codex / Kimi / DeepSeek 保持 WebView fetch。
 - 背屏与预览只展示 `display.providers` 勾选的最多四个已配置来源；无偏好时默认前四个已配置来源。隐藏不清除凭据，不影响设置页及后台取数。
 - MiMo 所有请求显式传入 `cookies`：网页登录、会话查询 / 恢复用 `true`；获取新的签名登录入口、兼容旧手动 Cookie 用 `false`。设置页以是否存在此选项区分原生与 fetch。
 - 核心以 `AiUsageCore.create({storage, request, allowTokenRefresh})` 注入存储和网络。
 - 背屏与后台设 `allowTokenRefresh:false`，避免与设置页同时轮换 Codex refresh token；设置页是唯一续期方。
 - `background.intervalMinutes:30` 只声明默认周期；用户在桥内统一覆盖该模块周期，最短 5 分钟，更新模块保留覆盖值。模块不读取独立周期配置，不设前台定时器。
-- 修改展示来源或 Antigravity 总览额度选项时，设置页先保存含最新配置、图库与页码的共享快照，再调用 `bridge.card.requestRefresh()` 通知背屏重读缓存。休眠恢复会同步读取最新快照，避免旧画面覆盖设置结果；该通知不触发网络。
+- 修改展示来源时，设置页先保存含最新配置、图库与页码的共享快照，再调用 `bridge.card.requestRefresh()` 通知背屏重读缓存。休眠恢复会同步读取最新快照，避免旧画面覆盖设置结果；该通知不触发网络。
 - 背屏首页下拉查询全部已配置来源，详情页顶部下拉只查询当前来源，不受缓存年龄限制。
 - 背屏沿用已有 RAF，每秒检查一次宿主同步到本地的展示快照，更新运行中的画面；这一步只读本地存储，不产生桥 IPC 或网络请求。
 
@@ -35,8 +35,6 @@
 | `auth.kimi` / `auth.deepseek` / `auth.opencode` | API Key 字符串 |
 | `auth.mimo` | `{type:'webview'}`：已检查的模块 Profile 会话；兼容旧手动 Cookie 字符串 |
 | `auth.cursor` | `{type:'webview'}`：已检查的 Cursor 官网会话，不保存 Cookie 或管理员密钥 |
-| `auth.antigravity` | Google OAuth 访问令牌、刷新令牌及项目与套餐信息，仅留本机 |
-| `display.antigravityPool` | 总览额度选项：`gemini` / `argon` / `claude`；Argon 独立分组，按接口返回的实际窗口展示 |
 | `display.providers` | JSON 来源 ID 数组，最多四个；空数组表示全部隐藏 |
 | `display.page` | `minimal` / `overview` / `provider:<id>`，稳定页标识，不用数组下标 |
 | `display.wallpapers` | `{revision, images:[id...]}`，小体积图库目录；清空也写入新版本 |

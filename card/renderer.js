@@ -62,10 +62,6 @@
       color: '#e8e9f0',
       initial: 'C'
     },
-    antigravity: {
-      color: '#4285f4',
-      initial: 'A'
-    },
     opencode: {
       color: '#e8e9f0',
       initial: 'O'
@@ -394,7 +390,6 @@
   // ---------- 来源展示辅助 ----------
   // 首页卡片优先展示最短时间窗口的用量；无窗口（纯余额）展示余额。
   function shortWindow(p) {
-    if (Object.prototype.hasOwnProperty.call(p, 'primaryWindow')) return p.primaryWindow;
     var wins = (p.windows || []).filter(function (w) {
       return w && typeof w.usedPercent === 'number';
     });
@@ -548,7 +543,6 @@
     ctx.fillText(hint, L + HEADER_PAD + 52, 91);
     if (active && refreshing) paintSpinner(L + HEADER_PAD + 52 + ctx.measureText(hint).width + 20, 91, 8);
     var plan = p.plan || '未知套餐';
-    if (p.id === 'antigravity') plan = plan.replace(/^google ai\s+/i, '');
     badge(HEADER_R - HEADER_PAD, 62, plan.toUpperCase());
   }
   function usagePanel(y, h, title, win) {

@@ -135,7 +135,6 @@ test('providers contract, secret lifecycle and state rows', async () => {
     { id: 'deepseek', name: 'DeepSeek', logoAsset: 'assets/deepseek.png' },
     { id: 'mimo', name: '小米 MiMo', logoAsset: 'assets/mimo.png' },
     { id: 'cursor', name: 'Cursor', logoAsset: 'assets/cursor.png' },
-    { id: 'antigravity', name: 'Antigravity', logoAsset: 'assets/antigravity.png' },
     { id: 'opencode', name: 'OpenCode', logoAsset: 'assets/opencode.png' }
   ]);
 
@@ -143,22 +142,19 @@ test('providers contract, secret lifecycle and state rows', async () => {
   const client = core.create({ storage, request: scripted(() => { throw new Error('unused'); }) });
 
   const rows = await client.state();
-  assert.equal(rows.length, 7);
+  assert.equal(rows.length, 6);
   for (const row of rows) {
     assert.equal(row.configured, false);
     assert.equal(row.snapshot, null);
     assert.equal(row.status, null);
   }
-  assert.equal(rows.find(row => row.id === 'antigravity').preferredPool, 'gemini');
 
   await assert.rejects(() => client.refresh('kimi'), { code: 'AUTH_REQUIRED', message: '尚未设置' });
   await assert.rejects(() => client.refresh('codex'), { code: 'AUTH_REQUIRED', message: '尚未登录' });
-  await assert.rejects(() => client.refresh('antigravity'), { code: 'AUTH_REQUIRED', message: '尚未登录' });
   await assert.rejects(() => client.refresh('unknown'), { code: 'ERROR' });
 
   // saveSecret 只接受 kimi / deepseek / mimo / opencode，trim 后不能为空。
   await assert.rejects(() => client.saveSecret('codex', 'sk-x'), { code: 'ERROR' });
-  await assert.rejects(() => client.saveSecret('antigravity', 'sk-x'), { code: 'ERROR' });
   await assert.rejects(() => client.saveSecret('unknown', 'sk-x'), { code: 'ERROR' });
   await assert.rejects(() => client.saveSecret('kimi', '   '), { code: 'ERROR' });
   storage.data['status.kimi'] = JSON.stringify({ code: 'ERROR', message: '旧错误', updatedAt: 1 });
@@ -172,7 +168,7 @@ test('providers contract, secret lifecycle and state rows', async () => {
   await client.saveSecret('mimo', 'session=abc');
   const configured = await client.state();
   assert.deepEqual(plain(configured.map(row => [row.id, row.configured])),
-    [['codex', false], ['kimi', true], ['deepseek', true], ['mimo', true], ['cursor', false], ['antigravity', false], ['opencode', false]]);
+    [['codex', false], ['kimi', true], ['deepseek', true], ['mimo', true], ['cursor', false], ['opencode', false]]);
   assert.ok(!JSON.stringify(configured).includes('secret'), 'state 不返回凭据');
 
   await client.clear('kimi');
@@ -1199,7 +1195,7 @@ test('refreshAll isolates failures and returns full state', async () => {
   const client = core.create({ storage, request, now: () => 40000 });
 
   const rows = await client.refreshAll();
-  assert.deepEqual(plain(rows.map(row => row.id)), ['codex', 'kimi', 'deepseek', 'mimo', 'cursor', 'antigravity', 'opencode']);
+  assert.deepEqual(plain(rows.map(row => row.id)), ['codex', 'kimi', 'deepseek', 'mimo', 'cursor', 'opencode']);
   const kimi = rows.find(row => row.id === 'kimi');
   assert.equal(kimi.status.code, 'ERROR');
   assert.equal(kimi.status.message, 'Kimi Code 读取失败（500）');
@@ -1319,7 +1315,7 @@ test('display selection caps at four and persists hiding without clearing creden
     'auth.codex': { accessToken: 'access', refreshToken: 'refresh', accountId: 'account' },
     'auth.kimi': 'kimi-key', 'auth.deepseek': 'deepseek-key', 'auth.mimo': { type: 'webview' },
     'auth.cursor': { type: 'webview' },
-    'auth.antigravity': JSON.stringify({ accessToken: 'agy-access', refreshToken: '1//agy-refresh' }),
+    'auth.opencode': 'opencode-key',
     'usage.kimi': { id: 'kimi', updatedAt: 1, windows: [] }
   });
   const options = { storage, request: scripted(() => { throw new Error('unused'); }) };
@@ -1330,12 +1326,12 @@ test('display selection caps at four and persists hiding without clearing creden
   await client.setProviderVisible('kimi', false);
   assert.equal(storage.data['auth.kimi'], 'kimi-key');
   assert.ok(storage.data['usage.kimi']);
-  await client.setProviderVisible('antigravity', true);
+  await client.setProviderVisible('opencode', true);
   const reloaded = core.create(options);
-  assert.deepEqual(plain((await reloaded.cardConfig()).providers.map(p => p.id)), ['codex', 'deepseek', 'mimo', 'antigravity']);
+  assert.deepEqual(plain((await reloaded.cardConfig()).providers.map(p => p.id)), ['codex', 'deepseek', 'mimo', 'opencode']);
   assert.equal((await reloaded.state()).find(row => row.id === 'kimi').visible, false);
-  assert.equal((await reloaded.state()).find(row => row.id === 'antigravity').configured, true);
-  for (const id of ['codex', 'deepseek', 'mimo', 'antigravity']) await reloaded.setProviderVisible(id, false);
+  assert.equal((await reloaded.state()).find(row => row.id === 'opencode').configured, true);
+  for (const id of ['codex', 'deepseek', 'mimo', 'opencode']) await reloaded.setProviderVisible(id, false);
   assert.deepEqual(plain((await reloaded.cardConfig()).providers), [], '取消全部不回退到默认来源');
 });
 
@@ -1377,245 +1373,4 @@ test('generation guards drop stale in-flight writes after clear or replaced secr
   await assert.rejects(pendingReplace);
   assert.equal(replaceStorage.data['auth.kimi'], 'sk-new', '旧请求不覆盖新凭据');
   assert.equal('usage.kimi' in replaceStorage.data, false, '旧凭据数据不落盘');
-});
-
-const ANTIGRAVITY_SUMMARY = {
-  groups: [
-    {
-      displayName: 'Gemini Models',
-      buckets: [
-        { bucketId: 'gemini-weekly', displayName: 'Weekly Limit', window: 'weekly', remainingFraction: 0.9, resetTime: '2026-11-05T12:00:00Z' },
-        { bucketId: 'gemini-5h', displayName: 'Five Hour Limit', window: '5h', remainingFraction: 0.85, resetTime: '2026-10-31T14:00:00Z' }
-      ]
-    },
-    {
-      displayName: 'Claude and GPT models',
-      buckets: [
-        { bucketId: '3p-5h', displayName: 'Five Hour Limit', window: '5h', remainingFraction: 0.4, resetTime: '2026-10-31T14:00:00Z' },
-        { bucketId: '3p-weekly', displayName: 'Weekly Limit', window: 'weekly', remainingFraction: 0.75, resetTime: '2026-11-06T00:00:00Z' }
-      ]
-    },
-    {
-      displayName: 'Gemini 4 Argon',
-      buckets: [
-        { bucketId: 'gemini-argon-wtu-weekly', displayName: 'Gemini 4 Argon Weekly Limit', window: 'weekly', remainingFraction: 0.06, resetTime: '2026-11-06T08:04:10Z' }
-      ]
-    }
-  ]
-};
-
-test('selecting Argon refreshes the 0.5.0 cache that merged its weekly quota into Gemini', async () => {
-  const { core } = loadCore();
-  const storage = makeStorage({
-    'auth.antigravity': { accessToken: 'test-access', refreshToken: 'test-refresh' },
-    'usage.antigravity': { id: 'antigravity', updatedAt: 1,
-      windows: [{ title: 'Gemini 本周', usedPercent: 94, windowSeconds: 604800 }] }
-  });
-  const request = scripted(options => {
-    if (options.url.endsWith(':loadCodeAssist')) return { status: 200, body: JSON.stringify({ paidTier: { name: 'Google AI Pro' } }) };
-    assert.ok(options.url.endsWith(':retrieveUserQuotaSummary'));
-    return { status: 200, body: JSON.stringify(ANTIGRAVITY_SUMMARY) };
-  });
-  const client = core.create({ storage, request });
-  await client.setAntigravityPool('argon');
-  assert.equal((await client.cardConfig()).providers[0].primaryWindow.title, 'Gemini 4 Argon 本周');
-  assert.equal(request.calls.length, 2);
-  await client.setAntigravityPool('gemini');
-  await client.setAntigravityPool('argon');
-  assert.equal(request.calls.length, 2, '已有独立 Argon 缓存时只切换展示');
-});
-
-test('Antigravity PKCE login, refresh token login, pool preference and 401 token refresh', async () => {
-  const { core } = loadCore();
-  const crypto = require('node:crypto');
-  const storage = makeStorage();
-
-  // 验证内置纯 JS PKCE S256 与 node:crypto 一致。
-  const sampleVerifier = 'verifier_test_1234567890_abcdefghijklmnopqrstuvwxyz';
-  assert.equal(
-    core.parsers.pkceChallenge(sampleVerifier),
-    crypto.createHash('sha256').update(sampleVerifier).digest('base64url')
-  );
-
-  let accessIndex = 0;
-  const request = scripted(options => {
-    assert.equal(options.cookies, false, 'Antigravity 请求显式走原生桥且不携带 Cookie');
-    if (options.url === 'https://oauth2.googleapis.com/token') {
-      assert.equal(options.method, 'POST');
-      assert.ok(options.body.includes('client_id=1071006060591-'));
-      accessIndex++;
-      return {
-        status: 200,
-        body: JSON.stringify({
-          access_token: 'agy-access-' + accessIndex,
-          refresh_token: '1//agy-refresh-1'
-        })
-      };
-    }
-    if (options.url === 'https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist') {
-      if (options.headers.Authorization === 'Bearer expired-access') return { status: 401, body: '' };
-      assert.match(options.headers['User-Agent'], /^antigravity\/hub\//);
-      return {
-        status: 200,
-        body: JSON.stringify({
-          cloudaicompanionProject: 'gen-lang-client-999',
-          paidTier: { id: 'g1-pro-tier', name: 'Google AI Pro' }
-        })
-      };
-    }
-    if (options.url === 'https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary') {
-      assert.equal(JSON.parse(options.body).project, 'gen-lang-client-999');
-      return { status: 200, body: JSON.stringify(ANTIGRAVITY_SUMMARY) };
-    }
-    throw new Error('unexpected ' + options.url);
-  });
-
-  // allowTokenRefresh: false（模拟背屏/后台）时，Antigravity 仍可用 refresh_token 刷新 1 小时过期的 access_token。
-  const client = core.create({ storage, request, allowTokenRefresh: false, now: () => 1700000000000 });
-  const oauth = client.requestAntigravityOAuth();
-  assert.match(oauth.authorizationUrl, /^https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth\?/);
-  assert.ok(oauth.authorizationUrl.includes('redirect_uri=' + encodeURIComponent('https://antigravity.google/oauth-callback')));
-
-  // state 不匹配的回调链接应拒绝。
-  await assert.rejects(
-    () => client.completeAntigravityLogin('https://antigravity.google/oauth-callback?code=4/0Axyz&state=wrong', oauth),
-    { code: 'ERROR', message: /状态不匹配/ }
-  );
-
-  // 通过完整回调链接完成登录（默认 Gemini 优先）。
-  const callbackUrl = 'https://antigravity.google/oauth-callback?state=' + encodeURIComponent(oauth.state) + '&code=4%2F0AeanS_test';
-  const snapshot = await client.completeAntigravityLogin(callbackUrl, oauth);
-  assert.equal(snapshot.id, 'antigravity');
-  assert.equal(snapshot.plan, 'Google AI Pro');
-  assert.deepEqual(plain(snapshot.windows.map(w => [w.title, w.usedPercent, w.windowSeconds])), [
-    ['Gemini 5 小时', 15, 18000],
-    ['Claude/GPT 5 小时', 60, 18000],
-    ['Gemini 本周', 10, 604800],
-    ['Claude/GPT 本周', 25, 604800],
-    ['Gemini 4 Argon 本周', 94, 604800]
-  ]);
-  assert.ok(!JSON.stringify(await client.cardConfig()).includes('agy-refresh'), 'cardConfig 绝不泄露凭据');
-  const reloaded = core.create({ storage, request });
-  const reloadedRow = (await reloaded.state()).find(row => row.id === 'antigravity');
-  assert.equal(reloadedRow.configured, true, '重新进入设置仍读取到已保存的授权');
-  assert.equal(reloadedRow.snapshot.updatedAt, snapshot.updatedAt, '用量缓存随授权保留');
-
-  // 切换背屏总览优先池为 Claude/GPT：不发网络请求即可重排缓存窗口。
-  const callsBeforePool = request.calls.length;
-  await client.setAntigravityPool('claude');
-  assert.equal(request.calls.length, callsBeforePool, '切换优先池不触发网络请求');
-  const configClaude = await client.cardConfig();
-  const agyCard = configClaude.providers.find(p => p.id === 'antigravity');
-  assert.deepEqual(plain(agyCard.windows.map(w => [w.title, w.usedPercent])), [
-    ['Claude/GPT 5 小时', 60],
-    ['Gemini 5 小时', 15],
-    ['Claude/GPT 本周', 25],
-    ['Gemini 本周', 10],
-    ['Gemini 4 Argon 本周', 94]
-  ]);
-  assert.equal((await client.state()).find(r => r.id === 'antigravity').preferredPool, 'claude');
-  assert.equal(agyCard.primaryWindow.title, 'Claude/GPT 5 小时');
-  await client.setAntigravityPool('argon');
-  const argonCard = (await reloaded.cardConfig()).providers.find(p => p.id === 'antigravity');
-  assert.equal(argonCard.primaryWindow.title, 'Gemini 4 Argon 本周');
-  assert.equal(argonCard.primaryWindow.usedPercent, 94);
-  assert.equal(argonCard.primaryWindow.windowSeconds, 604800);
-  assert.equal((await reloaded.state()).find(r => r.id === 'antigravity').preferredPool, 'argon');
-  assert.equal(request.calls.length, callsBeforePool, '选择 Argon 不查询网络');
-  await client.setAntigravityPool('claude');
-
-  // 模拟 access_token 过期（401），验证自动续期并保持 claude 优先排序。
-  storage.data['auth.antigravity'] = JSON.stringify({
-    accessToken: 'expired-access',
-    refreshToken: '1//agy-refresh-1',
-    projectId: 'gen-lang-client-999',
-    plan: 'Google AI Pro'
-  });
-  const refreshed = await client.refresh('antigravity');
-  assert.equal(refreshed.windows[0].title, 'Claude/GPT 5 小时');
-  assert.equal(JSON.parse(storage.data['auth.antigravity']).accessToken, 'agy-access-2');
-
-  // 支持直接粘贴 1// Refresh Token 登录，且当 retrieveUserQuotaSummary 返回空时自动降级到 fetchAvailableModels。
-  const fallbackClient = core.create({
-    storage: makeStorage(),
-    request: scripted(options => {
-      if (options.url === 'https://oauth2.googleapis.com/token') {
-        return { status: 200, body: JSON.stringify({ access_token: 'acc-fb' }) };
-      }
-      if (options.url.endsWith(':loadCodeAssist')) {
-        return { status: 200, body: JSON.stringify({ currentTier: { name: 'Standard' } }) };
-      }
-      if (options.url === 'https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary') {
-        return { status: 200, body: JSON.stringify({ groups: [] }) };
-      }
-      if (options.url === 'https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels') {
-        return {
-          status: 200,
-          body: JSON.stringify({
-            models: {
-              'gemini-4-argon': { displayName: 'Gemini 4 Argon', quotaInfo: { remainingFraction: 0.7, resetTime: '2026-10-31T12:00:00Z' } },
-              'claude-sonnet-4-5': { displayName: 'Claude Sonnet', quotaInfo: { remainingFraction: 0.25, resetTime: '2026-10-31T12:00:00Z' } }
-            }
-          })
-        };
-      }
-      throw new Error('unexpected ' + options.url);
-    })
-  });
-  const fbSnapshot = await fallbackClient.completeAntigravityLogin('1//direct-refresh-token');
-  assert.equal(fbSnapshot.plan, 'Standard');
-  assert.deepEqual(plain(fbSnapshot.windows.map(w => [w.title, w.usedPercent])), [
-    ['Claude/GPT 配额', 75],
-    ['Gemini Argon 配额', 30]
-  ]);
-  assert.ok(fbSnapshot.windows.every(win => win.windowSeconds === 0), '模型接口没有窗口时长时不编造 5 小时额度');
-  await fallbackClient.setAntigravityPool('argon');
-  assert.equal((await fallbackClient.cardConfig()).providers[0].primaryWindow.title, 'Gemini Argon 配额');
-});
-
-test('Antigravity overview shows the most used window and never blanks on a missing pool', async () => {
-  const { core } = loadCore();
-  const summary = {
-    groups: [
-      {
-        displayName: 'Gemini Models',
-        buckets: [
-          { bucketId: 'gemini-5h', window: '5h', remainingFraction: 1, resetTime: '2026-11-11T06:00:00Z' },
-          { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.4, resetTime: '2026-11-16T08:00:00Z' }
-        ]
-      },
-      {
-        displayName: 'Claude and GPT models',
-        buckets: [
-          { bucketId: '3p-5h', window: '5h', remainingFraction: 0.9, resetTime: '2026-11-11T06:00:00Z' },
-          { bucketId: '3p-weekly', window: 'weekly', remainingFraction: 0.2, resetTime: '2026-11-17T08:00:00Z' }
-        ]
-      }
-    ]
-  };
-  const storage = makeStorage({
-    'auth.antigravity': JSON.stringify({ accessToken: 'agy-access', refreshToken: '1//agy', projectId: 'gen-lang-client-999', plan: 'Google AI Ultra' })
-  });
-  const request = scripted(options => {
-    if (options.url.endsWith(':loadCodeAssist')) {
-      return { status: 200, body: JSON.stringify({ cloudaicompanionProject: 'gen-lang-client-999', currentTier: { name: 'Google AI Ultra' } }) };
-    }
-    if (options.url.endsWith(':retrieveUserQuotaSummary')) {
-      return { status: 200, body: JSON.stringify(summary) };
-    }
-    throw new Error('unexpected ' + options.url);
-  });
-  const client = core.create({ storage, request, now: () => 1800000000000 });
-  await client.refresh('antigravity');
-
-  // 5 小时窗口刚重置为 0%，总览必须展示已用 60% 的周限额。
-  const gemini = (await client.cardConfig()).providers.find(p => p.id === 'antigravity');
-  assert.equal(gemini.primaryWindow.title, 'Gemini 本周');
-  assert.equal(gemini.primaryWindow.usedPercent, 60);
-
-  // 接口不再返回 Argon 分组时，选中的 Argon 池不能把总览变成空白。
-  await client.setAntigravityPool('argon');
-  const argon = (await client.cardConfig()).providers.find(p => p.id === 'antigravity');
-  assert.equal(argon.primaryWindow.title, 'Claude/GPT 本周');
-  assert.equal(argon.primaryWindow.usedPercent, 80);
 });
