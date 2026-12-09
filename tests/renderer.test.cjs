@@ -37,6 +37,7 @@ function createCard(config, frameOnly = true) {
     try { pending.forEach(fn => fn(100)); } finally { recording = false; }
   }
   const ctx = new Proxy({
+    textBaseline: 'alphabetic',
     createLinearGradient: () => ({ addColorStop() {} }),
     measureText: value => ({ width: String(value).length * 12 }),
     fillRect() {
@@ -47,7 +48,10 @@ function createCard(config, frameOnly = true) {
       arcs = [];
     },
     arcTo(...values) { requireRecording(); arcs.push(values); },
-    fillText(value, x, y) { requireRecording(); text.push({ value: String(value), x, y }); },
+    fillText(value, x, y) {
+      requireRecording();
+      text.push({ value: String(value), x, y, textBaseline: ctx.textBaseline });
+    },
     translate(x, y) { requireRecording(); transforms.push([x, y]); },
     drawImage(img) { requireRecording(); drawn.push(img && img.src); },
   }, { get: (target, key) => target[key] ?? requireRecording });
@@ -494,4 +498,13 @@ test('an in-flight refresh survives a data update on the same page', () => {
     assert.ok(!view.has('刷新中…'));
     assert.ok(view.has('61'));
   });
+});
+
+test('detail header badge sets middle textBaseline even on first frame', () => {
+  const view = createCard({
+    providers: [{ id: 'claude', name: 'Claude', plan: 'max', windows: [win('5 小时限额', 18000, 1)] }],
+  });
+  const badgeText = view.text().find(entry => entry.value === 'MAX');
+  assert.ok(badgeText, 'expected detail header plan badge');
+  assert.equal(badgeText.textBaseline, 'middle');
 });

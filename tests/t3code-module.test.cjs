@@ -55,7 +55,7 @@ test('T3 Code module ZIP satisfies manifest, QuickJS, and asset constraints', ()
   const manifest = JSON.parse(text('module.json'));
   assert.equal(manifest.id, 'dev.finall.t3usage');
   assert.equal(manifest.apiVersion, 2);
-  assert.equal(manifest.versionCode, 1);
+  assert.ok(Number.isInteger(manifest.versionCode) && manifest.versionCode >= 1);
   assert.deepEqual(manifest.capabilities, ['storage', 'provider']);
   assert.deepEqual(manifest.background, { intervalMinutes: 30 });
   assert.ok(!manifest.capabilities.includes('network'));

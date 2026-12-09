@@ -219,6 +219,7 @@
     ctx.stroke();
     ctx.fillStyle = '#a8c0ff';
     ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
     ctx.fillText(label, x - w / 2, y + 1);
     ctx.textAlign = 'left';
     return w;
