@@ -77,6 +77,14 @@ npm run build
 
 Node 测试覆盖现有触摸交互、协议解析 / 登录流程、编译产物、缓存联动和常显首帧。真机的网页登录、背屏联网、休眠恢复仍需在设备验收。
 
+## T3 Code 用量独立模块（`t3code/`）
+
+仓库同时维护基于 `provider` 能力的独立背屏模块 [t3code/](<t3code/module.json>)（模块 ID `dev.finall.t3usage`），用于直接从本机 T3 Code Android 客户端同步各 AI 订阅额度，无需在卡片内登录或保存凭据：
+
+- **前置要求**：`rear-card-bridge v1.4.0+` 与 `t3code-hyperos v2.4.0-hyperos.3+`（需在 T3 Code 设置 → 通用 中开启「向背屏卡片桥共享用量」）。
+- **Git 子目录导入**：`https://github.com/finall1008/xiaomi-backscreen-ai-token/tree/main/t3code`，直接使用已提交的 `t3code/card/`、`t3code/webroot/`、`t3code/background/`。
+- **独立发布流程**：[T3 Code 用量发布工作流](<.github/workflows/release-t3code.yml>) 监听 `t3code-v*` tag，运行 `npm test` 与 `npm run build` 后单独发布 `dist/t3code-usage-<version>.zip` 并同步更新商店条目（不抢占主模块 `v*` 的 latest Release）。
+
 ## 发布
 
 [发布工作流](<.github/workflows/release.yml>) 发布模块 ZIP，Git 导入使用已提交的根目录产物：

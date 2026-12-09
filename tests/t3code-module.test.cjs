@@ -1,0 +1,323 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { test, before } = require('node:test');
+const { unzipSync } = require('fflate');
+
+let entries;
+let outputPath;
+
+before(async () => {
+  const { buildT3CodeModule } = await import('../scripts/build-module.mjs');
+  const result = await buildT3CodeModule();
+  outputPath = result.output;
+  entries = unzipSync(fs.readFileSync(outputPath));
+});
+
+const text = (name) => Buffer.from(entries[name]).toString('utf8');
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+function createMemoryStorage(initial = {}) {
+  const map = { ...initial };
+  return {
+    data: map,
+    get: async (key) => (Object.prototype.hasOwnProperty.call(map, key) ? map[key] : null),
+    set: async (key, value) => {
+      map[key] = value;
+    },
+    remove: async (key) => {
+      delete map[key];
+    }
+  };
+}
+
+function loadCore(storage, provider) {
+  const sandbox = {
+    Date,
+    Math,
+    Promise,
+    Number,
+    Object,
+    Array,
+    String,
+    Boolean,
+    JSON,
+    Error
+  };
+  sandbox.window = sandbox;
+  const context = vm.createContext(sandbox);
+  vm.runInContext(text('card/core.js'), context, { filename: 'core.js' });
+  return sandbox.T3UsageCore.create({ storage, provider });
+}
+
+test('T3 Code module ZIP satisfies manifest, QuickJS, and asset constraints', () => {
+  const manifest = JSON.parse(text('module.json'));
+  assert.equal(manifest.id, 'dev.finall.t3usage');
+  assert.equal(manifest.apiVersion, 2);
+  assert.equal(manifest.versionCode, 1);
+  assert.deepEqual(manifest.capabilities, ['storage', 'provider']);
+  assert.deepEqual(manifest.background, { intervalMinutes: 30 });
+  assert.ok(!manifest.capabilities.includes('network'));
+
+  const bg = text('background/main.js');
+  assert.ok(bg.includes('async function refresh(ctx)'), 'background keeps native async function refresh(ctx)');
+  assert.ok(bg.includes('window.T3UsageCore =') || bg.includes('T3UsageCore'), 'background embeds core');
+  assert.ok(!bg.includes('getContext('), 'background does not touch Canvas');
+
+  const scripts = [...text('webroot/index.html').matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(scripts, ['bridge-shim.js', 'core.js', 'appearance.js', 'wallpapers.js', 'main.js']);
+
+  for (const name of ['main.js', 'core.js']) {
+    assert.ok(!/\basync\s+function\b/.test(text('card/' + name)), `${name} has no native async function`);
+  }
+
+  for (const asset of ['openai.png', 'claude.png', 'cursor.png', 'opencode.png', 'antigravity.png']) {
+    assert.ok(entries[`card/assets/${asset}`], `card/assets/${asset} exists`);
+    assert.ok(entries[`webroot/assets/${asset}`], `webroot/assets/${asset} exists`);
+  }
+});
+
+test('t3code/ repository files match the release ZIP byte for byte and reference valid entries', () => {
+  for (const [name, bytes] of Object.entries(entries)) {
+    const repoPath = path.join('t3code', name);
+    assert.deepEqual(fs.readFileSync(repoPath), Buffer.from(bytes), repoPath);
+  }
+  for (const html of ['card/index.html', 'webroot/index.html', 'webroot/preview.html']) {
+    const base = html.slice(0, html.lastIndexOf('/') + 1);
+    for (const match of text(html).matchAll(/(?:src|href)="([^"]+)"/g)) {
+      if (match[1] === 'bridge-shim.js') continue;
+      assert.ok(entries[base + match[1]], `${html} references ${match[1]}`);
+    }
+  }
+});
+
+test('T3UsageCore discovers providers, preserves cache on failure, respects selection, and maps drivers cleanly', async () => {
+  const storage = createMemoryStorage();
+  const sampleSnapshot = {
+    schemaVersion: 1,
+    generatedAt: 1788620000,
+    sourceState: 'live',
+    items: [
+      {
+        id: 'pool:codex',
+        kind: 'pool',
+        driver: 'codex',
+        name: 'Codex',
+        plan: 'Pro',
+        accentColor: '#e6e6e6',
+        updatedAt: 1788620000000, // 毫秒兜底兼容
+        windows: [{ id: 'session', kind: 'session', title: '5 小时窗口', usedPercent: 42, windowSeconds: 18000, resetAt: 1788625000 }]
+      },
+      {
+        id: 'pool:claudeAgent',
+        kind: 'pool',
+        driver: 'claudeAgent',
+        name: 'Claude Code',
+        accentColor: '#d97757',
+        updatedAt: 1788620000,
+        windows: [{ id: 'session', kind: 'session', title: '5 小时窗口', usedPercent: 15, windowSeconds: 18000 }]
+      },
+      {
+        id: 'pool:grok',
+        kind: 'pool',
+        driver: 'grok',
+        name: 'Grok',
+        accentColor: '#a1a1aa',
+        updatedAt: 1788620000,
+        windows: []
+      },
+      {
+        id: 'pool:cursor',
+        kind: 'pool',
+        driver: 'cursor',
+        name: 'Cursor',
+        updatedAt: 1788620000,
+        windows: []
+      },
+      {
+        id: 'http:env-1:team:acct',
+        kind: 'http',
+        driver: 'http',
+        name: 'Team Pool',
+        accentColor: '#5b9bbd',
+        updatedAt: 1788620000,
+        windows: []
+      }
+    ]
+  };
+
+  let failWith = null;
+  const calls = [];
+  const provider = {
+    list: async () => [
+      { packageName: 'other.app', authority: 'other.provider', providerId: 'other.id', label: 'Other' },
+      { packageName: 'com.t3tools.t3code.preview', authority: 'com.t3tools.t3code.preview.rear_card_provider', providerId: 't3code', label: 'T3 Code Preview', versionName: '2.4.0' }
+    ],
+    call: async (req) => {
+      calls.push(req);
+      if (failWith) throw failWith;
+      return sampleSnapshot;
+    }
+  };
+
+  const client = loadCore(storage, provider);
+  assert.equal(client.cardConfig ? true : false, true);
+  assert.equal(
+    vm.runInNewContext(text('card/core.js') + '\nT3UsageCore.logoForDriver("antigravity")'),
+    'assets/antigravity.png'
+  );
+  const discovered = await client.discover();
+  assert.equal(discovered.length, 1);
+  assert.equal(discovered[0].authority, 'com.t3tools.t3code.preview.rear_card_provider');
+
+  const synced = await client.sync({ refresh: false });
+  assert.equal(calls.at(-1).method, 'get_snapshot');
+  assert.equal(synced.items[0].updatedAt, 1788620000);
+  assert.equal(synced.items[0].logoAsset, 'assets/openai.png');
+  assert.equal(synced.items[1].logoAsset, 'assets/claude.png');
+  assert.equal(synced.items[2].logoAsset, undefined);
+  assert.equal(synced.items[2].accentColor, '#a1a1aa');
+
+  // 默认最多选 4 项。
+  let cfg = await client.cardConfig();
+  assert.equal(cfg.title, 'T3 Code 用量');
+  assert.equal(cfg.providers.length, 4);
+
+  // 自定义置空不会回退到默认全选。
+  await client.setVisible([]);
+  cfg = await client.cardConfig();
+  assert.equal(cfg.providers.length, 0);
+  assert.match(cfg.emptyMessage, /勾选/);
+
+  await client.setVisible(['pool:claudeAgent', 'pool:grok']);
+  cfg = await client.cardConfig();
+  assert.deepEqual(Array.from(cfg.providers.map((p) => p.id)), ['pool:claudeAgent', 'pool:grok']);
+
+  // 失败时保留之前同步到的快照。
+  failWith = Object.assign(new Error('permission required'), { code: 'PERMISSION_REQUIRED' });
+  await assert.rejects(() => client.sync({ refresh: true }), /设置 → 通用 → 背屏卡片桥/);
+  assert.equal(calls.at(-1).method, 'refresh');
+  const afterFailure = await client.cardConfig();
+  assert.equal(afterFailure.providers.length, 2);
+
+  failWith = Object.assign(new Error('disabled'), { code: 'DISABLED' });
+  await assert.rejects(() => client.sync({ refresh: true }), /设置 → 通用 → 背屏卡片桥/);
+
+  failWith = Object.assign(new Error('denied'), { code: 'CALLER_DENIED' });
+  await assert.rejects(() => client.sync(), /拒绝了当前卡片桥/);
+});
+
+test('background runner uses get_snapshot on push triggers and refresh on periodic runs', async () => {
+  const storage = createMemoryStorage();
+  const calls = [];
+  const snapshots = [];
+  const provider = {
+    list: async () => [
+      { packageName: 'com.t3tools.t3code.preview', authority: 'com.t3tools.t3code.preview.rear_card_provider', providerId: 't3code', label: 'T3 Code Preview' }
+    ],
+    call: async (req) => {
+      calls.push(req);
+      return {
+        schemaVersion: 1,
+        generatedAt: 1788620100,
+        sourceState: 'live',
+        items: [{ id: 'pool:codex', kind: 'pool', driver: 'codex', name: 'Codex', updatedAt: 1788620100, windows: [] }]
+      };
+    }
+  };
+  const bridge = {
+    storage,
+    provider,
+    card: {
+      readSnapshot: () => null,
+      saveSnapshot: async (snap) => { snapshots.push(snap); }
+    }
+  };
+  const sandbox = { bridge, Promise, Date, Math, Number, Object, Array, String, Boolean, JSON, Error };
+  sandbox.window = sandbox;
+  const ctx = vm.createContext(sandbox);
+  vm.runInContext(text('background/main.js'), ctx, { filename: 'background/main.js' });
+
+  await sandbox.refresh({ reason: 'provider_updated', authority: 'com.t3tools.t3code.preview.rear_card_provider' });
+  assert.equal(calls[0].method, 'get_snapshot');
+  assert.equal(snapshots.at(-1).config.title, 'T3 Code 用量');
+  assert.equal(snapshots.at(-1).config.providers[0].logoAsset, 'assets/openai.png');
+
+  await sandbox.refresh();
+  assert.equal(calls[1].method, 'refresh');
+});
+
+test('compiled card renders synchronous snapshot first and triggers provider refresh on pull', async () => {
+  const storage = createMemoryStorage();
+  const frames = [];
+  const texts = [];
+  const calls = [];
+  const listeners = {};
+  let sharedSnapshot = {
+    schemaVersion: 1,
+    config: {
+      title: 'T3 Code 用量',
+      updatedAt: 1788620000,
+      providers: [{ id: 'pool:codex', name: 'Codex', updatedAt: 1788620000, windows: [{ title: '5h', usedPercent: 31, windowSeconds: 18000 }] }]
+    }
+  };
+  const ctx2d = new Proxy({
+    createLinearGradient: () => ({ addColorStop() {} }),
+    measureText: (v) => ({ width: String(v).length * 12 }),
+    fillText: (v) => { texts.push(String(v)); }
+  }, { get: (t, k) => t[k] || (() => {}) });
+  const canvas = { getContext: () => ctx2d, addEventListener: () => {}, getBoundingClientRect: () => ({ width: 912, height: 596 }) };
+  const bridge = {
+    storage,
+    provider: {
+      list: async () => [{ providerId: 't3code', authority: 't3.auth', label: 'T3 Code' }],
+      call: async (req) => {
+        calls.push(req);
+        return {
+          schemaVersion: 1,
+          generatedAt: 1788620200,
+          sourceState: 'live',
+          items: [{ id: 'pool:codex', kind: 'pool', driver: 'codex', name: 'Codex', updatedAt: 1788620200, windows: [{ id: 'session', kind: 'session', title: '5h', usedPercent: 55, windowSeconds: 18000 }] }]
+        };
+      }
+    },
+    card: {
+      readSnapshot: () => sharedSnapshot,
+      saveSnapshot: (val) => { sharedSnapshot = JSON.parse(JSON.stringify(val)); },
+      onRefresh: (fn) => { listeners.refresh = fn; }
+    }
+  };
+  const document = { hidden: false, visibilityState: 'visible', getElementById: () => canvas, addEventListener: () => {} };
+  const sandbox = {
+    bridge,
+    document,
+    Promise,
+    Date,
+    Math,
+    Number,
+    Object,
+    Array,
+    String,
+    Boolean,
+    JSON,
+    Error,
+    Image: class {},
+    setTimeout,
+    clearTimeout,
+    requestAnimationFrame: (fn) => frames.push(fn)
+  };
+  sandbox.window = sandbox;
+  const context = vm.createContext(sandbox);
+  for (const name of ['appearance.js', 'bootstrap.js', 'renderer.js', 'core.js', 'main.js']) {
+    vm.runInContext(text('card/' + name), context, { filename: name });
+  }
+  frames.splice(0).forEach((fn) => fn(Date.now()));
+  assert.ok(texts.includes('31'), 'initial frame uses synchronous snapshot');
+  await tick();
+  await tick();
+  await tick();
+  assert.equal(calls[0].method, 'get_snapshot');
+  frames.splice(0).forEach((fn) => fn(Date.now()));
+  assert.ok(texts.includes('55'), 'updated after silent get_snapshot');
+});

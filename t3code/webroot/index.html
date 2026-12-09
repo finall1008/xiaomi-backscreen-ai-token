@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>T3 Code 用量 · 模块设置</title>
+  <script src="bridge-shim.js"></script>
+  <script src="core.js" defer></script>
+  <script src="appearance.js" defer></script>
+  <script src="wallpapers.js" defer></script>
+  <link rel="stylesheet" href="styles.css">
+  <style>
+    .provider-logo, .provider-logo img { background: #1a1c22; color: #f2f3f7; }
+    .provider-logo img { padding: 4px; }
+    .provider-head { flex-wrap: wrap; align-items: center; }
+    .provider-title { flex: 1 1 200px; flex-wrap: wrap; align-items: center; min-width: 0; }
+    .provider-title h3 { flex: 0 1 auto; max-width: 100%; }
+    .badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .provider-cache { margin-left: auto; }
+  </style>
+</head>
+<body>
+  <div id="bridge-notice" class="banner banner-warn" role="alert" hidden>请在卡片桥内打开模块设置</div>
+  <div id="resource-error" class="banner banner-error" role="alert" hidden>模块资源不完整，无法加载用量核心（core.js）。</div>
+
+  <main class="page">
+    <header class="page-head">
+      <h1>T3 Code 用量</h1>
+      <p class="page-sub">从本机 T3 Code 同步订阅与 HTTP 用量来源，背屏最多勾选 4 项展示，不保存账号邮箱或登录凭据。</p>
+    </header>
+
+    <section class="card">
+      <div class="card-head"><h2>卡片预览</h2></div>
+      <div class="preview-wrap">
+        <iframe id="preview" src="preview.html" title="背屏卡片预览"></iframe>
+      </div>
+      <p class="muted">预览与背屏使用同一套渲染脚本；同步或勾选变化后自动更新。</p>
+    </section>
+
+    <section class="card" id="wallpaper-card">
+      <div class="card-head">
+        <h2>卡片外观</h2>
+        <div class="actions wallpaper-actions">
+          <button id="wallpaper-add" type="button" class="btn btn-primary">添加图片</button>
+          <button id="wallpaper-clear" type="button" class="btn btn-danger">恢复默认</button>
+        </div>
+      </div>
+      <p class="muted">图片只保存在本机，不上传。已添加的图片按加入顺序参与每次点亮轮换；清空后恢复默认背景。</p>
+      <input id="wallpaper-file" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
+      <div id="wallpaper-list" class="wallpaper-list"></div>
+      <p id="wallpaper-empty" class="muted">当前使用默认背景。</p>
+      <p id="wallpaper-status" class="status" role="status"></p>
+      <div id="wallpaper-error" class="banner banner-error" role="alert" hidden></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>T3 Code 数据源</h2>
+        <span class="badge" id="source-badge">检测中</span>
+      </div>
+      <p class="muted" id="source-summary">正在发现本机已安装的 T3 Code 数据提供方…</p>
+      <div class="providers" id="authority-list"></div>
+      <div class="actions">
+        <button id="sync-now" type="button" class="btn btn-primary">立即同步</button>
+        <button id="rediscover" type="button" class="btn">重新检测</button>
+      </div>
+      <p id="source-guide" class="notice" hidden></p>
+      <p id="global-status" class="status" role="status"></p>
+      <div id="global-error" class="banner banner-error" role="alert" hidden></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>背屏显示项</h2>
+        <span class="provider-cache" id="selected-count">0 / 4</span>
+      </div>
+      <p class="muted sources-note">背屏最多同时显示 4 个来源，不分页。勾选“在背屏显示”后自动保存到常显快照并通知背屏刷新。</p>
+      <div id="providers" class="providers"></div>
+      <p id="items-empty" class="muted" hidden>暂无已同步的用量来源。请先确认 T3 Code 已开启共享并至少连接一个环境，然后点击「立即同步」。</p>
+    </section>
+  </main>
+
+  <script src="main.js" defer></script>
+</body>
+</html>

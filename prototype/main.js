@@ -158,7 +158,11 @@
   function brandMark(p, x, y, size) {
     var img = logos[p.id];
     if (img) { ctx.drawImage(img, x, y, size, size); return; }
-    var brand = BRAND[p.id] || { color: '#e8e9f0', initial: '?' };
+    var fallbackInitial = typeof p.name === 'string' && p.name.trim() ? p.name.trim().charAt(0).toUpperCase() : '?';
+    var brand = BRAND[p.id] || {
+      color: typeof p.accentColor === 'string' && p.accentColor ? p.accentColor : '#e8e9f0',
+      initial: fallbackInitial
+    };
     ctx.save();
     round(x, y, size, size, size * 0.28);
     ctx.fillStyle = brand.color;
@@ -171,9 +175,10 @@
     ctx.restore();
   }
 
-  function badge(x, y, text) {
+  function badge(x, y, text, maxW) {
     ctx.font = '600 24px sans-serif';
-    var w = ctx.measureText(text).width + 32;
+    var label = typeof maxW === 'number' && maxW > 32 ? fitText(text, maxW - 32) : text;
+    var w = ctx.measureText(label).width + 32;
     round(x - w, y - 20, w, 40, 20);
     ctx.fillStyle = 'rgba(120,160,255,0.16)';
     ctx.fill();
@@ -182,8 +187,9 @@
     ctx.stroke();
     ctx.fillStyle = '#a8c0ff';
     ctx.textAlign = 'center';
-    ctx.fillText(text, x - w / 2, y + 1);
+    ctx.fillText(label, x - w / 2, y + 1);
     ctx.textAlign = 'left';
+    return w;
   }
 
   // 当前壁纸。只解码这一对 sharp/blur，换图时丢掉上一张。
@@ -424,8 +430,9 @@
     // 底部：窗口标题 + 紧凑重置时间 + 进度条（超宽截断）
     ctx.fillStyle = C.dim;
     ctx.font = '400 20px sans-serif';
-    var foot = known ? (win.title + ' · ' + fmtResetShort(win.resetAt))
-      : (p.balance ? 'DeepSeek 开放平台' : (p.id === 'cursor' && p.updatedAt ? '未提供额度比例' : '等待首次刷新'));
+    var resetShort = known ? fmtResetShort(win.resetAt) : '';
+    var foot = known ? (resetShort ? win.title + ' · ' + resetShort : win.title)
+      : (p.balance ? 'DeepSeek 开放平台' : (p.hint || (p.id === 'cursor' && p.updatedAt ? '未提供额度比例' : '等待首次刷新')));
     ctx.fillText(fitText(foot, r.w - pad * 2), r.x + pad, r.y + r.h - 52);
     if (known) progressBar(r.x + pad, r.y + r.h - 36, r.w - pad * 2, 10, pct, color);
   }
@@ -436,7 +443,7 @@
     ctx.textAlign = 'left';
     ctx.fillStyle = C.text;
     ctx.font = '700 32px sans-serif';
-    ctx.fillText('AI 用量', L + HEADER_PAD, 56);
+    ctx.fillText(cfg.title || 'AI 用量', L + HEADER_PAD, 56);
     ctx.fillStyle = C.sub;
     ctx.font = '400 22px sans-serif';
     var hint = refreshHint() || providers.length + ' 个来源' + (cfg.updatedAt ? ' · 更新于 ' + fmtClock(cfg.updatedAt) : '');
@@ -494,18 +501,21 @@
   function drawDetailHeader(p, active) {
     headerGlass(L, 20, HEADER_W, 84);
     brandMark(p, L + HEADER_PAD, 42, 40);
+    var plan = p.plan || '未知套餐';
+    var badgeW = badge(HEADER_R - HEADER_PAD, 62, plan.toUpperCase(), 170);
+    var titleX = L + HEADER_PAD + 52;
+    var maxTitleW = Math.max(80, HEADER_R - HEADER_PAD - badgeW - 14 - titleX);
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
     ctx.fillStyle = C.text;
     ctx.font = '700 32px sans-serif';
-    ctx.fillText(p.name, L + HEADER_PAD + 52, 56);
+    ctx.fillText(fitText(p.name, maxTitleW), titleX, 56);
     ctx.fillStyle = C.sub;
     ctx.font = '400 22px sans-serif';
     var hint = refreshHint() || '套餐用量' + (p.updatedAt || cfg.updatedAt ? ' · 更新于 ' + fmtClock(p.updatedAt || cfg.updatedAt) : '');
-    ctx.fillText(hint, L + HEADER_PAD + 52, 91);
-    if (active && refreshing) paintSpinner(L + HEADER_PAD + 52 + ctx.measureText(hint).width + 20, 91, 8);
-    var plan = p.plan || '未知套餐';
-    badge(HEADER_R - HEADER_PAD, 62, plan.toUpperCase());
+    var fittedHint = fitText(hint, HEADER_R - HEADER_PAD - titleX);
+    ctx.fillText(fittedHint, titleX, 91);
+    if (active && refreshing) paintSpinner(titleX + ctx.measureText(fittedHint).width + 20, 91, 8);
   }
 
   function usagePanel(y, h, title, win) {

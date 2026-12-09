@@ -1,0 +1,93 @@
+name: Release T3 Code Usage
+
+on:
+  push:
+    tags:
+      - "t3code-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-t3code-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.23.1"
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Test module and card interactions
+        run: npm test
+
+      - name: Build module ZIP
+        run: npm run build
+
+      - name: Verify committed repository import files are up to date
+        run: git diff --exit-code -- card webroot background t3code/card t3code/webroot t3code/background
+
+      - name: Verify release tag matches t3code module version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          node -e 'const m=require("./t3code/module.json");if(process.env.GITHUB_REF_NAME!==`t3code-v${m.version}`)throw Error("Tag must match t3code/module.json version")'
+          echo "T3CODE_VERSION=${GITHUB_REF_NAME#t3code-v}" >> "$GITHUB_ENV"
+
+      - name: Upload module artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: t3code-usage-module
+          path: dist/t3code-usage-*.zip
+          if-no-files-found: error
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: T3 Code 用量 v${{ env.T3CODE_VERSION }}
+          files: dist/t3code-usage-*.zip
+          make_latest: false
+          body: |
+            T3 Code 用量背屏独立模块（`dev.finall.t3usage`，rear-card-bridge API v2）：直接通过背屏卡片桥 `provider` 能力读取本机 T3 Code 共享的脱敏用量快照，无需在卡片内重复登录或保存凭据。
+
+            - 需搭配 `rear-card-bridge v1.4.0+` 与 `t3code-hyperos v2.4.0-hyperos.3+`（在 T3 Code 设置 → 通用 中开启「向背屏卡片桥共享用量」）。
+            - 支持从 Git 子目录导入：`https://github.com/finall1008/xiaomi-backscreen-ai-token/tree/main/t3code`，也可下载本 Release ZIP 或从模块商店单独安装。
+            - 卡片与设置页共用本地存储与 Canvas 渲染，支持多图轮换背景与休眠后台自动刷新。
+          generate_release_notes: true
+
+      - name: Check module shop credentials
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          MODULE_STORE_TOKEN: ${{ secrets.MODULE_STORE_TOKEN }}
+        run: |
+          test -n "$MODULE_STORE_TOKEN" || { echo "::error::Set MODULE_STORE_TOKEN with Contents read/write access to finall1008/rear-card-modules"; exit 1; }
+
+      - name: Checkout module shop publisher
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: actions/checkout@v5
+        with:
+          repository: finall1008/rear-card-modules
+          ref: main
+          path: _module-store
+          token: ${{ secrets.MODULE_STORE_TOKEN }}
+          persist-credentials: false
+
+      - name: Update module shop
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          MODULE_STORE_TOKEN: ${{ secrets.MODULE_STORE_TOKEN }}
+        run: |
+          python3 _module-store/scripts/publish-module.py \
+            "dist/t3code-usage-${T3CODE_VERSION}.zip" \
+            --repository "$GITHUB_REPOSITORY" --tag "$GITHUB_REF_NAME" --tag-prefix "t3code-"
