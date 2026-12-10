@@ -321,3 +321,74 @@ test('compiled card renders synchronous snapshot first and triggers provider ref
   frames.splice(0).forEach((fn) => fn(Date.now()));
   assert.ok(texts.includes('55'), 'updated after silent get_snapshot');
 });
+
+test('t3code running card updates wallpaper immediately when shared snapshot changes appearance', async () => {
+  const storage = createMemoryStorage();
+  const frames = [];
+  const drawn = [];
+  let now = 1000;
+  class Clock extends Date { static now() { return now; } }
+  class CardImage {
+    set src(value) {
+      this.source = value;
+      this.complete = value.startsWith('data:image/');
+      this.width = this.complete ? 912 : 0;
+      this.height = this.complete ? 596 : 0;
+    }
+    get src() { return this.source; }
+  }
+  const wp1 = { id: 'w1', sharp: 'data:image/jpeg;base64,AA==', blur: 'data:image/jpeg;base64,Ag==' };
+  const wp2 = { id: 'w2', sharp: 'data:image/jpeg;base64,AQ==', blur: 'data:image/jpeg;base64,Ag==' };
+  const baseConfig = {
+    title: 'T3 Code 用量',
+    updatedAt: 1788620000,
+    providers: [{ id: 'pool:codex', name: 'Codex', updatedAt: 1788620000, windows: [{ title: '5h', usedPercent: 31, windowSeconds: 18000 }] }]
+  };
+  let sharedSnapshot = { schemaVersion: 1, config: baseConfig, appearance: { revision: 1, images: [wp1] }, wallpaperId: 'w1' };
+  const ctx2d = new Proxy({
+    createLinearGradient: () => ({ addColorStop() {} }),
+    measureText: (v) => ({ width: String(v).length * 12 }),
+    drawImage: (img) => { drawn.push(img.source); }
+  }, { get: (t, k) => t[k] || (() => {}) });
+  const canvas = { getContext: () => ctx2d, addEventListener: () => {}, getBoundingClientRect: () => ({ width: 912, height: 596 }) };
+  const bridge = {
+    storage,
+    provider: { list: async () => [], call: async () => { throw new Error('offline'); } },
+    card: {
+      readSnapshot: () => sharedSnapshot,
+      saveSnapshot: (val) => { sharedSnapshot = JSON.parse(JSON.stringify(val)); },
+      onRefresh: () => {}
+    }
+  };
+  const document = { hidden: false, visibilityState: 'visible', getElementById: () => canvas, addEventListener: () => {} };
+  const sandbox = {
+    bridge, document, Promise, Date: Clock, Math, Number, Object, Array, String, Boolean, JSON, Error,
+    Image: CardImage, setTimeout, clearTimeout, requestAnimationFrame: (fn) => frames.push(fn)
+  };
+  sandbox.window = sandbox;
+  const context = vm.createContext(sandbox);
+  for (const name of ['appearance.js', 'bootstrap.js', 'renderer.js', 'core.js', 'main.js']) {
+    vm.runInContext(text('card/' + name), context, { filename: name });
+  }
+  const flush = (advance = 500) => {
+    now += advance;
+    drawn.length = 0;
+    frames.splice(0).forEach((fn) => fn(now));
+  };
+  flush(100);
+  assert.ok(drawn.includes(wp1.sharp));
+  await tick(); await tick();
+
+  // 同时更新 config 与清除壁纸
+  const nextConfig = { ...baseConfig, updatedAt: 1788620999 };
+  sharedSnapshot = { schemaVersion: 1, config: nextConfig, appearance: { revision: 2, images: [] } };
+  flush(1000);
+  flush(33);
+  assert.ok(!drawn.includes(wp1.sharp), 'config 与 appearance 同时变化时立即清除旧壁纸');
+
+  // 纯切换新壁纸
+  sharedSnapshot = { schemaVersion: 1, config: nextConfig, appearance: { revision: 3, images: [wp2] } };
+  flush(1000);
+  flush(33);
+  assert.ok(drawn.includes(wp2.sharp), '纯壁纸变更立即应用新壁纸');
+});

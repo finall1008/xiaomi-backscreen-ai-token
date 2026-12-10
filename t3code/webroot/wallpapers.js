@@ -353,11 +353,10 @@
     }
   }
 
-  function notifyRefresh() {
+  async function notifyRefresh() {
     if (!bridge || !bridge.card || typeof bridge.card.requestRefresh !== 'function') return;
     try {
-      var result = bridge.card.requestRefresh();
-      if (result && typeof result.catch === 'function') result.catch(function () {});
+      await Promise.resolve(bridge.card.requestRefresh());
     } catch (_) { /* 快照已写入时，刷新通知失败不回滚图库。 */ }
   }
 
@@ -392,7 +391,7 @@
     applySelection(nextSelected);
     showStatus(okMessage);
     showError(problemText || '');
-    notifyRefresh();
+    await notifyRefresh();
     emit();
   }
 

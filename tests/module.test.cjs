@@ -474,6 +474,35 @@ test('running card applies changed local snapshots without a refresh event or br
   assert.equal(runtime.requests(), 0);
 });
 
+test('running card updates wallpaper immediately when shared snapshot updates appearance with or without config change', async () => {
+  const images = ['one', 'two'].map((id, i) => ({ id,
+    sharp: 'data:image/jpeg;base64,' + (i ? 'AQ==' : 'AA=='), blur: 'data:image/jpeg;base64,Ag==' }));
+  const initial = { schemaVersion: 1, config: { providers: [snapshot(9)] },
+    page: 'minimal', appearance: { revision: 1, images: [images[0]] }, wallpaperId: 'one' };
+  const runtime = card(snapshot(42), { initialSnapshot: initial });
+  runtime.release(); await tick(); runtime.flush();
+  assert.ok(runtime.drawn.includes(images[0].sharp));
+
+  // 1) 仅壁纸恢复默认（config 不变）
+  const baseConfig = JSON.parse(JSON.stringify(runtime.saved.at(-1).config));
+  runtime.replaceSnapshot({ schemaVersion: 1, config: baseConfig, page: 'minimal',
+    appearance: { revision: 2, images: [] } });
+  runtime.flush(1000);
+  runtime.flush(33);
+  assert.ok(!runtime.drawn.includes(images[0].sharp), '清空壁纸后立即切回默认纯黑背景');
+  assert.equal(runtime.saved.at(-1).wallpaperId, undefined);
+
+  // 2) 同时变化 config（如缺少 emptyMessage）与新壁纸
+  const withoutEmpty = JSON.parse(JSON.stringify(baseConfig));
+  delete withoutEmpty.emptyMessage;
+  runtime.replaceSnapshot({ schemaVersion: 1, config: withoutEmpty, page: 'minimal',
+    appearance: { revision: 3, images: [images[1]] } });
+  runtime.flush(1000);
+  runtime.flush(33);
+  assert.ok(runtime.drawn.includes(images[1].sharp), 'config 与 appearance 同时变化时立即切换新壁纸');
+  assert.equal(runtime.saved.at(-1).wallpaperId, 'two');
+});
+
 test('immediate sleep and JS rebuild retain local page and rotation position over a stale shared snapshot', async () => {
   const images = ['one', 'two'].map((id, i) => ({ id,
     sharp: 'data:image/jpeg;base64,' + (i ? 'AQ==' : 'AA=='), blur: 'data:image/jpeg;base64,Ag==' }));

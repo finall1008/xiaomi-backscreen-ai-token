@@ -29,19 +29,40 @@
 
   // 宿主会同步替换本地快照，但运行中的脚本不一定收到 refresh 通知。
   // readSnapshot 只读原生本地存储，不产生桥请求或网络访问。
-  function applySharedSnapshot() {
+  function applySharedSnapshot(deferWallpaper) {
     var shared = bridge.card.readSnapshot ? bridge.card.readSnapshot() : null;
     if (!shared || !shared.config || !Array.isArray(shared.config.providers)) return;
     var serialized = JSON.stringify(shared.config);
-    if (serialized === snapshotConfig) return;
-    snapshotConfig = serialized;
-    if (serialized === displayed) return;
-    current = appearance.buildSnapshot(shared.config, current, shared.appearance);
-    displayed = serialized;
-    card.update(current.config, function () {
-      current.page = card.getState().pageKey;
+    var configChanged = serialized !== snapshotConfig && serialized !== displayed;
+    if (serialized !== snapshotConfig) snapshotConfig = serialized;
+    var sharedAppearance = shared.appearance === undefined ? null : appearance.normalize(shared.appearance);
+    var appearanceChanged = sharedAppearance !== null &&
+      sharedAppearance.revision !== appearance.normalize(current.appearance).revision;
+    if (!configChanged && !appearanceChanged) return;
+    current = appearance.buildSnapshot(
+      configChanged ? shared.config : current.config,
+      current,
+      appearanceChanged ? sharedAppearance : undefined
+    );
+    if (appearanceChanged) {
+      if (deferWallpaper) {
+        delete current.wallpaperId;
+      } else {
+        var selected = sharedAppearance.images[0] || null;
+        if (selected) current.wallpaperId = selected.id;
+        else delete current.wallpaperId;
+        card.setWallpaper(selected);
+      }
+    }
+    if (configChanged) {
+      displayed = serialized;
+      card.update(current.config, function () {
+        current.page = card.getState().pageKey;
+        publish();
+      });
+    } else if (!deferWallpaper) {
       publish();
-    });
+    }
   }
 
   async function readAppearance() {
@@ -139,7 +160,7 @@
     resumePending = false;
     lastFrame = Date.now();
     snapshotCheckedAt = lastFrame;
-    applySharedSnapshot();
+    applySharedSnapshot(true);
     current.page = card.getState().pageKey;
     var restored = appearance.advance(current);
     current = restored.snapshot;
