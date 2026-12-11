@@ -274,11 +274,21 @@
     }
   }
 
+  function currentSelectedIds() {
+    var items = (currentState && currentState.items) || [];
+    var ids = [];
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].selected) ids.push(items[i].id);
+    }
+    return ids;
+  }
+
   function renderItems() {
     var items = (currentState && currentState.items) || [];
-    var selectedIds = [];
-    for (var i = 0; i < items.length; i++) {
-      if (items[i].selected) selectedIds.push(items[i].id);
+    var selectedIds = currentSelectedIds();
+    var selectedPos = {};
+    for (var i = 0; i < selectedIds.length; i++) {
+      selectedPos[selectedIds[i]] = i;
     }
     if (dom.selectedCount) {
       dom.selectedCount.textContent = selectedIds.length + ' / ' + MAX_CARD_PROVIDERS;
@@ -306,6 +316,18 @@
       }
       if (!linesHtml) linesHtml = '<li class="muted">未报告时间窗口</li>';
       var disableNewCheck = !item.selected && selectedIds.length >= MAX_CARD_PROVIDERS;
+      var orderIndex = item.selected ? selectedPos[item.id] : -1;
+      var orderBadge = orderIndex >= 0
+        ? '<span class="badge badge-on item-order">第 ' + (orderIndex + 1) + ' 位</span>'
+        : '';
+      var orderControls = orderIndex >= 0
+        ? '<div class="item-order-actions">' +
+          '<button type="button" class="btn btn-compact item-move" data-id="' + esc(item.id) + '" data-dir="-1"' +
+          ' aria-label="上移 ' + esc(item.name) + '"' + (busy || orderIndex <= 0 ? ' disabled' : '') + '>上移</button>' +
+          '<button type="button" class="btn btn-compact item-move" data-id="' + esc(item.id) + '" data-dir="1"' +
+          ' aria-label="下移 ' + esc(item.name) + '"' + (busy || orderIndex >= selectedIds.length - 1 ? ' disabled' : '') + '>下移</button>' +
+          '</div>'
+        : '';
       html += '' +
         '<article class="provider">' +
         '  <div class="provider-head">' +
@@ -313,14 +335,18 @@
         (logo ? '<img src="' + esc(logo) + '" alt="">' : '') +
         '    </span>' +
         '    <div class="provider-title"><h3>' + esc(item.name) + '</h3>' +
+        orderBadge +
         (item.plan ? '<span class="badge">' + esc(item.plan) + '</span>' : '') +
         '    </div>' +
         '    <span class="provider-cache">' + esc(item.updatedAt ? formatClock(item.updatedAt) : '无时间') + '</span>' +
         '  </div>' +
         '  <ul class="metrics">' + linesHtml + '</ul>' +
-        '  <label class="show-on-card"><input class="item-toggle" type="checkbox" data-id="' + esc(item.id) + '"' +
+        '  <div class="item-controls">' +
+        '    <label class="show-on-card"><input class="item-toggle" type="checkbox" data-id="' + esc(item.id) + '"' +
         (item.selected ? ' checked' : '') + (busy || disableNewCheck ? ' disabled' : '') + '>' +
         '<span>在背屏显示' + (disableNewCheck ? '（已达 4 项上限）' : '') + '</span></label>' +
+        orderControls +
+        '  </div>' +
         '</article>';
     }
     dom.providers.innerHTML = html;
@@ -335,6 +361,10 @@
     for (var k = 0; k < boxes.length; k++) {
       boxes[k].addEventListener('change', onToggleVisible);
     }
+    var moveButtons = dom.providers.querySelectorAll('.item-move');
+    for (var n = 0; n < moveButtons.length; n++) {
+      moveButtons[n].addEventListener('click', onMoveVisible);
+    }
   }
 
   function renderAll() {
@@ -344,13 +374,8 @@
     renderItems();
   }
 
-  async function onToggleVisible() {
+  async function saveVisibleOrder(nextIds, statusText) {
     if (busy || !currentState) return;
-    var boxes = dom.providers.querySelectorAll('.item-toggle');
-    var nextIds = [];
-    for (var i = 0; i < boxes.length; i++) {
-      if (boxes[i].checked) nextIds.push(boxes[i].getAttribute('data-id'));
-    }
     busy = true;
     renderAll();
     try {
@@ -358,13 +383,51 @@
       currentState = await client.state();
       await persistSnapshotAndRefresh();
       showGlobalError('');
-      showGlobalStatus('已更新背屏显示配置');
+      showGlobalStatus(statusText || '已更新背屏显示配置');
     } catch (err) {
       showGlobalError(core.describeError(err).message);
     } finally {
       busy = false;
       renderAll();
     }
+  }
+
+  async function onToggleVisible(event) {
+    if (busy || !currentState) return;
+    var input = event && event.currentTarget ? event.currentTarget : (event && event.target);
+    var targetId = input && input.getAttribute ? input.getAttribute('data-id') : '';
+    var nextIds = currentSelectedIds();
+    if (targetId) {
+      var idx = nextIds.indexOf(targetId);
+      if (input.checked) {
+        if (idx === -1 && nextIds.length < MAX_CARD_PROVIDERS) nextIds.push(targetId);
+      } else if (idx !== -1) {
+        nextIds.splice(idx, 1);
+      }
+    } else {
+      var boxes = dom.providers.querySelectorAll('.item-toggle');
+      nextIds = [];
+      for (var i = 0; i < boxes.length; i++) {
+        if (boxes[i].checked) nextIds.push(boxes[i].getAttribute('data-id'));
+      }
+    }
+    await saveVisibleOrder(nextIds, '已更新背屏显示配置');
+  }
+
+  async function onMoveVisible(event) {
+    if (busy || !currentState) return;
+    var btn = event && event.currentTarget ? event.currentTarget : (event && event.target);
+    var targetId = btn && btn.getAttribute ? btn.getAttribute('data-id') : '';
+    var delta = btn && btn.getAttribute ? Number(btn.getAttribute('data-dir')) : 0;
+    if (!targetId || (delta !== -1 && delta !== 1)) return;
+    var nextIds = currentSelectedIds();
+    var idx = nextIds.indexOf(targetId);
+    var targetIdx = idx + delta;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= nextIds.length) return;
+    var moved = nextIds[idx];
+    nextIds[idx] = nextIds[targetIdx];
+    nextIds[targetIdx] = moved;
+    await saveVisibleOrder(nextIds, '已更新背屏展示顺序');
   }
 
   async function probeProviders() {

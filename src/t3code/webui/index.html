@@ -18,6 +18,10 @@
     .provider-title h3 { flex: 0 1 auto; max-width: 100%; }
     .badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .provider-cache { margin-left: auto; }
+    .item-controls { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .item-controls .show-on-card { margin-top: 0; }
+    .item-order-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+    .btn-compact { min-height: 32px; padding: 4px 10px; font-size: 12.5px; border-radius: 8px; }
   </style>
 </head>
 <body>
@@ -75,7 +79,7 @@
         <h2>背屏显示项</h2>
         <span class="provider-cache" id="selected-count">0 / 4</span>
       </div>
-      <p class="muted sources-note">背屏最多同时显示 4 个来源，不分页。勾选“在背屏显示”后自动保存到常显快照并通知背屏刷新。</p>
+      <p class="muted sources-note">背屏最多同时显示 4 个来源，不分页。勾选“在背屏显示”后可通过上移、下移调整展示顺序，变更会自动保存到常显快照并通知背屏刷新。</p>
       <div id="providers" class="providers"></div>
       <p id="items-empty" class="muted" hidden>暂无已同步的用量来源。请先确认 T3 Code 已开启共享并至少连接一个环境，然后点击「立即同步」。</p>
     </section>

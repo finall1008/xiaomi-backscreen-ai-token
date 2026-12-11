@@ -1,8 +1,8 @@
 {
   "id": "dev.finall.t3usage",
   "name": "T3 Code 用量",
-  "version": "0.1.2",
-  "versionCode": 3,
+  "version": "0.1.3",
+  "versionCode": 4,
   "apiVersion": 2,
   "description": "从本机 T3 Code 同步各 AI 订阅额度并显示在背屏，无需在卡片内重复登录或填写凭据。",
   "author": "finall1008",

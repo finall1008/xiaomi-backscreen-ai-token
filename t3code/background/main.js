@@ -340,6 +340,24 @@
       });
     }
 
+    function cloneStateItem(item, selected) {
+      var clone = {
+        id: item.id,
+        kind: item.kind,
+        driver: item.driver,
+        name: item.name,
+        updatedAt: item.updatedAt,
+        windows: item.windows,
+        selected: Boolean(selected)
+      };
+      if (item.plan) clone.plan = item.plan;
+      if (item.accentColor) clone.accentColor = item.accentColor;
+      if (item.logoAsset) clone.logoAsset = item.logoAsset;
+      if (item.details) clone.details = item.details;
+      if (item.hint) clone.hint = item.hint;
+      return clone;
+    }
+
     function state() {
       return Promise.all([
         readKey(KEYS.authority),
@@ -352,32 +370,37 @@
         var snapshot = normalizeSnapshot(values[2], authority);
         var error = values[3] && typeof values[3] === 'object' ? values[3] : null;
         var rawItems = snapshot ? snapshot.items : [];
+        var byId = {};
+        for (var r = 0; r < rawItems.length; r++) {
+          if (!byId[rawItems[r].id]) byId[rawItems[r].id] = rawItems[r];
+        }
+        var selectedIds = [];
         var selectedMap = {};
         if (visible.customized) {
-          for (var i = 0; i < visible.ids.length; i++) selectedMap[visible.ids[i]] = true;
+          for (var i = 0; i < visible.ids.length; i++) {
+            var vid = visible.ids[i];
+            if (!byId[vid] || selectedMap[vid]) continue;
+            selectedMap[vid] = true;
+            selectedIds.push(vid);
+            if (selectedIds.length >= MAX_CARD_PROVIDERS) break;
+          }
         } else {
-          for (var j = 0; j < rawItems.length && j < MAX_CARD_PROVIDERS; j++) {
-            selectedMap[rawItems[j].id] = true;
+          for (var j = 0; j < rawItems.length && selectedIds.length < MAX_CARD_PROVIDERS; j++) {
+            var rid = rawItems[j].id;
+            if (selectedMap[rid]) continue;
+            selectedMap[rid] = true;
+            selectedIds.push(rid);
           }
         }
         var items = [];
+        for (var s = 0; s < selectedIds.length; s++) {
+          items.push(cloneStateItem(byId[selectedIds[s]], true));
+        }
         for (var k = 0; k < rawItems.length; k++) {
           var item = rawItems[k];
-          var clone = {
-            id: item.id,
-            kind: item.kind,
-            driver: item.driver,
-            name: item.name,
-            updatedAt: item.updatedAt,
-            windows: item.windows,
-            selected: Boolean(selectedMap[item.id])
-          };
-          if (item.plan) clone.plan = item.plan;
-          if (item.accentColor) clone.accentColor = item.accentColor;
-          if (item.logoAsset) clone.logoAsset = item.logoAsset;
-          if (item.details) clone.details = item.details;
-          if (item.hint) clone.hint = item.hint;
-          items.push(clone);
+          if (selectedMap[item.id]) continue;
+          selectedMap[item.id] = true;
+          items.push(cloneStateItem(item, false));
         }
         return {
           authority: authority,

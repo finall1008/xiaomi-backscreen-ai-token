@@ -193,6 +193,40 @@ test('T3UsageCore discovers providers, preserves cache on failure, respects sele
   await client.setVisible(['pool:claudeAgent', 'pool:grok']);
   cfg = await client.cardConfig();
   assert.deepEqual(Array.from(cfg.providers.map((p) => p.id)), ['pool:claudeAgent', 'pool:grok']);
+  const orderedState = await client.state();
+  assert.deepEqual(
+    Array.from(orderedState.items.map((item) => [item.id, item.selected])),
+    [
+      ['pool:claudeAgent', true],
+      ['pool:grok', true],
+      ['pool:codex', false],
+      ['pool:cursor', false],
+      ['http:env-1:team:acct', false]
+    ]
+  );
+
+  // 反向排序时，state().items 与 cardConfig().providers 保持用户设定的顺序。
+  await client.setVisible(['http:env-1:team:acct', 'pool:codex', 'pool:claudeAgent']);
+  cfg = await client.cardConfig();
+  assert.deepEqual(
+    Array.from(cfg.providers.map((p) => p.id)),
+    ['http:env-1:team:acct', 'pool:codex', 'pool:claudeAgent']
+  );
+  const reorderedState = await client.state();
+  assert.deepEqual(
+    Array.from(reorderedState.items.map((item) => [item.id, item.selected])),
+    [
+      ['http:env-1:team:acct', true],
+      ['pool:codex', true],
+      ['pool:claudeAgent', true],
+      ['pool:grok', false],
+      ['pool:cursor', false]
+    ]
+  );
+
+  await client.setVisible(['pool:claudeAgent', 'pool:grok']);
+  cfg = await client.cardConfig();
+  assert.deepEqual(Array.from(cfg.providers.map((p) => p.id)), ['pool:claudeAgent', 'pool:grok']);
 
   // 失败时保留之前同步到的快照。
   failWith = Object.assign(new Error('permission required'), { code: 'PERMISSION_REQUIRED' });
@@ -391,4 +425,206 @@ test('t3code running card updates wallpaper immediately when shared snapshot cha
   flush(1000);
   flush(33);
   assert.ok(drawn.includes(wp2.sharp), '纯壁纸变更立即应用新壁纸');
+});
+
+test('t3code webui supports reordering visible items and preserves order on toggle', async () => {
+  const storage = createMemoryStorage();
+  const snapshots = [];
+  const posted = [];
+  let refreshCount = 0;
+
+  const sampleSnapshot = {
+    schemaVersion: 1,
+    generatedAt: 1788620000,
+    sourceState: 'live',
+    items: [
+      { id: 'pool:codex', kind: 'pool', driver: 'codex', name: 'Codex', updatedAt: 1788620000, windows: [] },
+      { id: 'pool:claudeAgent', kind: 'pool', driver: 'claudeAgent', name: 'Claude Code', updatedAt: 1788620000, windows: [] },
+      { id: 'pool:cursor', kind: 'pool', driver: 'cursor', name: 'Cursor', updatedAt: 1788620000, windows: [] },
+      { id: 'pool:opencode', kind: 'pool', driver: 'opencode', name: 'OpenCode', updatedAt: 1788620000, windows: [] },
+      { id: 'http:team', kind: 'http', driver: 'http', name: 'Team Pool', updatedAt: 1788620000, windows: [] }
+    ]
+  };
+
+  function parseHtmlControls(html) {
+    const checkboxes = [];
+    for (const match of html.matchAll(/<input class="item-toggle"[^>]*data-id="([^"]+)"([^>]*)>/g)) {
+      const attrs = match[2];
+      const node = {
+        id: match[1],
+        checked: /\schecked\b/.test(attrs),
+        disabled: /\sdisabled\b/.test(attrs),
+        listeners: {},
+        getAttribute(name) { return name === 'data-id' ? this.id : null; },
+        addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
+      };
+      checkboxes.push(node);
+    }
+    const moveButtons = [];
+    for (const match of html.matchAll(/<button[^>]*class="[^"]*item-move[^"]*"[^>]*data-id="([^"]+)"[^>]*data-dir="(-?1)"([^>]*)>/g)) {
+      const attrs = match[3];
+      const node = {
+        id: match[1],
+        dir: match[2],
+        disabled: /\sdisabled\b/.test(attrs),
+        listeners: {},
+        getAttribute(name) {
+          if (name === 'data-id') return this.id;
+          if (name === 'data-dir') return this.dir;
+          return null;
+        },
+        addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
+      };
+      moveButtons.push(node);
+    }
+    return { checkboxes, moveButtons };
+  }
+
+  function makeElement(id) {
+    let rawHtml = '';
+    let parsed = { checkboxes: [], moveButtons: [] };
+    return {
+      id,
+      hidden: false,
+      disabled: false,
+      textContent: '',
+      className: '',
+      listeners: {},
+      get innerHTML() { return rawHtml; },
+      set innerHTML(val) {
+        rawHtml = String(val);
+        parsed = parseHtmlControls(rawHtml);
+      },
+      addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); },
+      querySelectorAll(selector) {
+        if (selector === '.item-toggle') return parsed.checkboxes;
+        if (selector === '.item-move') return parsed.moveButtons;
+        return [];
+      },
+      contentDocument: { readyState: 'complete' },
+      contentWindow: { postMessage(msg) { posted.push(msg); } }
+    };
+  }
+
+  const elements = {};
+  const document = {
+    getElementById(id) { return elements[id] || (elements[id] = makeElement(id)); },
+    querySelectorAll() { return []; },
+    addEventListener() {}
+  };
+
+  const bridge = {
+    storage,
+    provider: {
+      list: async () => [
+        { packageName: 'com.t3tools.t3code', authority: 't3.auth', providerId: 't3code', label: 'T3 Code', versionName: '2.4.0' }
+      ],
+      call: async (req) => {
+        if (req.method === 'get_status') return { enabled: true };
+        return sampleSnapshot;
+      }
+    },
+    card: {
+      saveSnapshot: async (snap) => { snapshots.push(JSON.parse(JSON.stringify(snap))); },
+      requestRefresh: async () => { refreshCount += 1; }
+    }
+  };
+
+  const sandbox = {
+    bridge,
+    document,
+    Promise,
+    Date,
+    Math,
+    Number,
+    Object,
+    Array,
+    String,
+    Boolean,
+    JSON,
+    Error,
+    isFinite
+  };
+  sandbox.window = sandbox;
+  const ctx = vm.createContext(sandbox);
+  vm.runInContext(text('webroot/core.js'), ctx, { filename: 'core.js' });
+  vm.runInContext(text('webroot/appearance.js'), ctx, { filename: 'appearance.js' });
+  vm.runInContext(text('webroot/main.js'), ctx, { filename: 'main.js' });
+
+  const settle = async () => {
+    for (let i = 0; i < 8; i++) await tick();
+  };
+  await settle();
+
+  const providersEl = elements.providers;
+  assert.equal(elements['selected-count'].textContent, '4 / 4');
+  assert.match(providersEl.innerHTML, /第 1 位/);
+  assert.match(providersEl.innerHTML, /第 4 位/);
+
+  // 初始边界状态：第 1 项禁止上移，第 4 项禁止下移，未勾选第 5 项无排序按钮。
+  let moves = providersEl.querySelectorAll('.item-move');
+  assert.equal(moves.length, 8);
+  assert.equal(moves[0].id, 'pool:codex');
+  assert.equal(moves[0].dir, '-1');
+  assert.equal(moves[0].disabled, true);
+  assert.equal(moves[1].disabled, false);
+  assert.equal(moves[6].id, 'pool:opencode');
+  assert.equal(moves[6].disabled, false);
+  assert.equal(moves[7].dir, '1');
+  assert.equal(moves[7].disabled, true);
+
+  // 点击第 2 项（Claude Code）上移：顺序变为 [claudeAgent, codex, cursor, opencode]。
+  const claudeUp = moves.find((b) => b.id === 'pool:claudeAgent' && b.dir === '-1');
+  await claudeUp.listeners.click[0]({ currentTarget: claudeUp });
+  await settle();
+
+  assert.deepEqual(
+    Array.from(storage.data['t3.visible'].ids),
+    ['pool:claudeAgent', 'pool:codex', 'pool:cursor', 'pool:opencode']
+  );
+  assert.deepEqual(
+    snapshots.at(-1).config.providers.map((p) => p.id),
+    ['pool:claudeAgent', 'pool:codex', 'pool:cursor', 'pool:opencode']
+  );
+  assert.deepEqual(
+    Array.from(posted.at(-1).config.providers, (p) => p.id),
+    ['pool:claudeAgent', 'pool:codex', 'pool:cursor', 'pool:opencode']
+  );
+  assert.ok(refreshCount >= 2);
+
+  // 取消勾选第 2 项（Codex），其余已选项顺序保持不变。
+  let boxes = providersEl.querySelectorAll('.item-toggle');
+  const codexBox = boxes.find((b) => b.id === 'pool:codex');
+  codexBox.checked = false;
+  await codexBox.listeners.change[0]({ currentTarget: codexBox });
+  await settle();
+  assert.deepEqual(
+    Array.from(storage.data['t3.visible'].ids),
+    ['pool:claudeAgent', 'pool:cursor', 'pool:opencode']
+  );
+
+  // 勾选第 5 项（Team Pool），应追加到当前已选顺序末尾。
+  boxes = providersEl.querySelectorAll('.item-toggle');
+  const teamBox = boxes.find((b) => b.id === 'http:team');
+  teamBox.checked = true;
+  await teamBox.listeners.change[0]({ currentTarget: teamBox });
+  await settle();
+  assert.deepEqual(
+    Array.from(storage.data['t3.visible'].ids),
+    ['pool:claudeAgent', 'pool:cursor', 'pool:opencode', 'http:team']
+  );
+
+  // 将最后一项（Team Pool）上移一位，验证调序与快照更新。
+  moves = providersEl.querySelectorAll('.item-move');
+  const teamUp = moves.find((b) => b.id === 'http:team' && b.dir === '-1');
+  await teamUp.listeners.click[0]({ currentTarget: teamUp });
+  await settle();
+  assert.deepEqual(
+    Array.from(storage.data['t3.visible'].ids),
+    ['pool:claudeAgent', 'pool:cursor', 'http:team', 'pool:opencode']
+  );
+  assert.deepEqual(
+    snapshots.at(-1).config.providers.map((p) => p.id),
+    ['pool:claudeAgent', 'pool:cursor', 'http:team', 'pool:opencode']
+  );
 });
