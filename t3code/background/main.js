@@ -66,6 +66,12 @@
     if (code === 'TIMEOUT') {
       return { code: code, message: '连接 T3 Code 超时，已保留上次缓存' };
     }
+    if (code === 'WAKE_BLOCKED' || /unknown authority/i.test(rawMessage)) {
+      return {
+        code: 'WAKE_BLOCKED',
+        message: '系统拦截了后台唤醒 T3 Code，请先打开 T3 Code 或在系统设置中为其开启自启动 / 关联启动'
+      };
+    }
     if (code === 'PROVIDER_NOT_FOUND' || code === 'PROVIDER_UNAVAILABLE' || code === 'NOT_FOUND') {
       return { code: code, message: '无法连接到本机 T3 Code 数据提供方' };
     }

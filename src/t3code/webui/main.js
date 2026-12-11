@@ -183,6 +183,9 @@
       if (st.error.code === 'PERMISSION_REQUIRED' || st.error.code === 'DISABLED') {
         return { cls: 'badge', text: '未开启共享' };
       }
+      if (st.error.code === 'WAKE_BLOCKED') {
+        return { cls: 'badge', text: '唤醒被拦截' };
+      }
       return { cls: 'badge', text: '连接受阻' };
     }
     if (st && st.ok) {
@@ -222,9 +225,14 @@
         (st && st.value && st.value.enabled === false) ||
         (currentState && currentState.error &&
           (currentState.error.code === 'PERMISSION_REQUIRED' || currentState.error.code === 'DISABLED'));
+      var wakeBlocked = (st && st.error && st.error.code === 'WAKE_BLOCKED') ||
+        (currentState && currentState.error && currentState.error.code === 'WAKE_BLOCKED');
       if (disabled) {
         dom.sourceGuide.hidden = false;
         dom.sourceGuide.textContent = '请在 T3 Code 的「设置 → 通用 → 背屏卡片桥」中开启「向背屏卡片桥共享用量」，开启后点击「立即同步」。';
+      } else if (wakeBlocked) {
+        dom.sourceGuide.hidden = false;
+        dom.sourceGuide.textContent = '系统拦截了背屏卡片桥跨应用唤醒 T3 Code。请先打开一次 T3 Code，或在手机「设置 → 应用设置 → 应用管理 → T3 Code」中开启「自启动 / 关联启动」后点击「立即同步」。';
       } else if (snap && snap.sourceState === 'empty') {
         dom.sourceGuide.hidden = false;
         dom.sourceGuide.textContent = 'T3 Code 当前尚未连接服务器或环境，请先在 T3 Code 中连接环境并刷新订阅额度。';

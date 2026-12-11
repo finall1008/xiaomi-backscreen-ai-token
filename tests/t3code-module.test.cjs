@@ -240,6 +240,18 @@ test('T3UsageCore discovers providers, preserves cache on failure, respects sele
 
   failWith = Object.assign(new Error('denied'), { code: 'CALLER_DENIED' });
   await assert.rejects(() => client.sync(), /拒绝了当前卡片桥/);
+
+  failWith = Object.assign(
+    new Error('Unknown authority com.t3tools.t3code.preview.rear_card_provider'),
+    { code: 'INVALID_ARGS' }
+  );
+  await assert.rejects(() => client.sync(), (err) => {
+    assert.equal(err.code, 'WAKE_BLOCKED');
+    assert.match(err.message, /自启动/);
+    return true;
+  });
+  const afterWakeBlocked = await client.cardConfig();
+  assert.equal(afterWakeBlocked.providers.length, 2);
 });
 
 test('background runner uses get_snapshot on push triggers and refresh on periodic runs', async () => {
@@ -627,4 +639,57 @@ test('t3code webui supports reordering visible items and preserves order on togg
     snapshots.at(-1).config.providers.map((p) => p.id),
     ['pool:claudeAgent', 'pool:cursor', 'http:team', 'pool:opencode']
   );
+});
+
+test('t3code webui surfaces Chinese wake-blocked guidance on Unknown authority error', async () => {
+  const storage = createMemoryStorage();
+  const elements = {};
+  const makeEl = (id) => ({
+    id,
+    hidden: false,
+    disabled: false,
+    textContent: '',
+    innerHTML: '',
+    className: '',
+    listeners: {},
+    addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); },
+    querySelectorAll() { return []; },
+    contentDocument: { readyState: 'complete' },
+    contentWindow: { postMessage() {} }
+  });
+  const document = {
+    getElementById(id) { return elements[id] || (elements[id] = makeEl(id)); },
+    querySelectorAll() { return []; },
+    addEventListener() {}
+  };
+  const bridge = {
+    storage,
+    provider: {
+      list: async () => [
+        { packageName: 'com.t3tools.t3code.preview', authority: 'com.t3tools.t3code.preview.rear_card_provider', providerId: 't3code', label: 'T3 Code' }
+      ],
+      call: async () => {
+        throw Object.assign(new Error('Unknown authority com.t3tools.t3code.preview.rear_card_provider'), { code: 'INVALID_ARGS' });
+      }
+    },
+    card: {
+      saveSnapshot: async () => {},
+      requestRefresh: async () => {}
+    }
+  };
+  const sandbox = {
+    bridge, document, Promise, Date, Math, Number, Object, Array, String, Boolean, JSON, Error, isFinite
+  };
+  sandbox.window = sandbox;
+  const ctx = vm.createContext(sandbox);
+  vm.runInContext(text('webroot/core.js'), ctx, { filename: 'core.js' });
+  vm.runInContext(text('webroot/appearance.js'), ctx, { filename: 'appearance.js' });
+  vm.runInContext(text('webroot/main.js'), ctx, { filename: 'main.js' });
+
+  for (let i = 0; i < 8; i++) await tick();
+
+  assert.equal(elements['source-badge'].textContent, '唤醒被拦截');
+  assert.equal(elements['source-guide'].hidden, false);
+  assert.match(elements['source-guide'].textContent, /自启动/);
+  assert.match(elements['global-error'].textContent, /系统拦截了后台唤醒 T3 Code/);
 });
