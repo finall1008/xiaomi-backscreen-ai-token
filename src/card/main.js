@@ -15,11 +15,14 @@
   var displayed = JSON.stringify(current.config);
   var snapshotConfig = displayed;
   var pageRevision = 0;
-  var snapshotCheckedAt = 0;
 
-  function publish() {
+  function publishLocal() {
     snapshotConfig = JSON.stringify(current.config);
     appearance.saveLocal(typeof localStorage === 'undefined' ? null : localStorage, current);
+  }
+
+  function publish() {
+    publishLocal();
     if (!bridge.card.saveSnapshot) return;
     try {
       var saved = bridge.card.saveSnapshot(current);
@@ -27,10 +30,9 @@
     } catch (_) { /* 保存失败不清除当前画面。 */ }
   }
 
-  // 宿主会同步替换本地快照，但运行中的脚本不一定收到 refresh 通知。
-  // readSnapshot 只读原生本地存储，不产生桥请求或网络访问。
-  function applySharedSnapshot(deferWallpaper) {
-    var shared = bridge.card.readSnapshot ? bridge.card.readSnapshot() : null;
+  // 事件驱动接收桥端新快照（优先直接复用已解析对象），避免每秒全量 JSON.parse。
+  function applySharedSnapshot(deferWallpaper, incoming) {
+    var shared = incoming !== undefined ? incoming : (bridge.card.readSnapshot ? bridge.card.readSnapshot() : null);
     if (!shared || !shared.config || !Array.isArray(shared.config.providers)) return;
     var serialized = JSON.stringify(shared.config);
     var configChanged = serialized !== snapshotConfig && serialized !== displayed;
@@ -58,10 +60,10 @@
       displayed = serialized;
       card.update(current.config, function () {
         current.page = card.getState().pageKey;
-        publish();
+        publishLocal();
       });
     } else if (!deferWallpaper) {
-      publish();
+      publishLocal();
     }
   }
 
@@ -112,8 +114,8 @@
   card.onPageChange(function (pageKey) {
     pageRevision++;
     current.page = pageKey;
-    // 先同步保存本地快照，翻页后立即息屏也能恢复目标页。
-    publish();
+    // 页码只同步写轻量 localStorage + bridge.storage，避免每次翻页重传整份含壁纸快照。
+    publishLocal();
     var saved = bridge.storage.set(appearance.PAGE_KEY, pageKey);
     if (saved && typeof saved.catch === 'function') saved.catch(function () {});
   });
@@ -124,7 +126,7 @@
       if (pageRevision !== initialRevision || typeof pageKey !== 'string') return;
       card.restorePage(pageKey);
       current.page = card.getState().pageKey;
-      publish();
+      publishLocal();
     }).catch(function () {});
   }
 
@@ -159,32 +161,30 @@
     wasHidden = false;
     resumePending = false;
     lastFrame = Date.now();
-    snapshotCheckedAt = lastFrame;
     applySharedSnapshot(true);
     current.page = card.getState().pageKey;
     var restored = appearance.advance(current);
     current = restored.snapshot;
     // 即使未配置壁纸也请求一帧，恢复原生已经清空的 Canvas。
     card.setWallpaper(restored.wallpaper);
-    publish();
+    publishLocal();
     load();
   }
   document.addEventListener('visibilitychange', function () {
-    if (hidden()) { wasHidden = true; publish(); }
+    if (hidden()) { wasHidden = true; publishLocal(); }
     else if (wasHidden) resumePending = true;
     // OFF 时也可能先收到 AOD EXIT；等原生真正恢复帧回调后再轮换，避免 OFF/ON 推进两次。
   });
   function observeFrame() {
     var time = Date.now();
     if (!hidden() && (resumePending || (lastFrame !== null && time - lastFrame > 1000))) resume();
-    else if (!hidden() && time - snapshotCheckedAt >= 1000) {
-      snapshotCheckedAt = time;
-      applySharedSnapshot();
-    }
     lastFrame = time;
     window.requestAnimationFrame(observeFrame);
   }
   if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(observeFrame);
+  if (typeof bridge.card.onSnapshotChange === 'function') {
+    bridge.card.onSnapshotChange(function (shared) { applySharedSnapshot(false, shared); });
+  }
 
   // 周期取数由宿主调度。重读数据和图库不推进本次点亮的壁纸。
   bridge.card.onRefresh(load);

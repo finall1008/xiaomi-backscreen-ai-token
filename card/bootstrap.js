@@ -34,11 +34,4 @@
   config.wallpaper = wallpaper;
   window.CARD_SNAPSHOT = snapshot;
   window.CARD_CONFIG = config;
-  if (wallpaper && typeof bridge !== 'undefined' && bridge.card.saveSnapshot) {
-    // 本地快照在此调用内同步更新；共享副本异步保存不阻塞首帧。
-    try {
-      var pending = bridge.card.saveSnapshot(snapshot);
-      if (pending && typeof pending.catch === 'function') pending.catch(function () {});
-    } catch (_) {/* 绘制仍使用已经同步恢复的图片。 */}
-  }
 })();

@@ -1,6 +1,6 @@
 {
   "name": "ai-usage-rear-card",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "description": "AI 用量背屏模块与 WebUI",

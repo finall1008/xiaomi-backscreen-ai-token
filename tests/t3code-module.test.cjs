@@ -390,6 +390,8 @@ test('t3code running card updates wallpaper immediately when shared snapshot cha
     updatedAt: 1788620000,
     providers: [{ id: 'pool:codex', name: 'Codex', updatedAt: 1788620000, windows: [{ title: '5h', usedPercent: 31, windowSeconds: 18000 }] }]
   };
+  let onSnapshotChangeCb = null;
+  let saveCalls = 0;
   let sharedSnapshot = { schemaVersion: 1, config: baseConfig, appearance: { revision: 1, images: [wp1] }, wallpaperId: 'w1' };
   const ctx2d = new Proxy({
     createLinearGradient: () => ({ addColorStop() {} }),
@@ -402,8 +404,9 @@ test('t3code running card updates wallpaper immediately when shared snapshot cha
     provider: { list: async () => [], call: async () => { throw new Error('offline'); } },
     card: {
       readSnapshot: () => sharedSnapshot,
-      saveSnapshot: (val) => { sharedSnapshot = JSON.parse(JSON.stringify(val)); },
-      onRefresh: () => {}
+      saveSnapshot: (val) => { saveCalls++; sharedSnapshot = JSON.parse(JSON.stringify(val)); },
+      onRefresh: () => {},
+      onSnapshotChange: (fn) => { onSnapshotChangeCb = fn; }
     }
   };
   const document = { hidden: false, visibilityState: 'visible', getElementById: () => canvas, addEventListener: () => {} };
@@ -423,20 +426,24 @@ test('t3code running card updates wallpaper immediately when shared snapshot cha
   };
   flush(100);
   assert.ok(drawn.includes(wp1.sharp));
+  assert.equal(typeof onSnapshotChangeCb, 'function');
   await tick(); await tick();
+  const savesAfterInit = saveCalls;
 
-  // 同时更新 config 与清除壁纸
+  // 同时更新 config 与清除壁纸（通过事件驱动 onSnapshotChange，不回传重复大快照）
   const nextConfig = { ...baseConfig, updatedAt: 1788620999 };
   sharedSnapshot = { schemaVersion: 1, config: nextConfig, appearance: { revision: 2, images: [] } };
-  flush(1000);
+  onSnapshotChangeCb(sharedSnapshot);
   flush(33);
   assert.ok(!drawn.includes(wp1.sharp), 'config 与 appearance 同时变化时立即清除旧壁纸');
+  assert.equal(saveCalls, savesAfterInit, '接收桥端共享快照不再反向 saveSnapshot 回声');
 
   // 纯切换新壁纸
   sharedSnapshot = { schemaVersion: 1, config: nextConfig, appearance: { revision: 3, images: [wp2] } };
-  flush(1000);
+  onSnapshotChangeCb(sharedSnapshot);
   flush(33);
   assert.ok(drawn.includes(wp2.sharp), '纯壁纸变更立即应用新壁纸');
+  assert.equal(saveCalls, savesAfterInit, '纯壁纸变更接收不回传 saveSnapshot');
 });
 
 test('t3code webui supports reordering visible items and preserves order on toggle', async () => {

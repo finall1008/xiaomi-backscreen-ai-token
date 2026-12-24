@@ -55,7 +55,8 @@ function card(cached, { stale = false, failNetwork = false, respond, initialSnap
       remove: async key => { delete data[key]; } },
     card: { readSnapshot: () => sharedSnapshot,
       saveSnapshot: value => { sharedSnapshot = JSON.parse(JSON.stringify(value)); saved.push(sharedSnapshot); },
-      onRefresh: fn => { listeners.refresh = fn; } },
+      onRefresh: fn => { listeners.refresh = fn; },
+      onSnapshotChange: fn => { listeners.snapshotChange = fn; } },
     net: { request: async options => {
       requestCount++;
       if (respond) return respond(options);
@@ -90,7 +91,9 @@ function card(cached, { stale = false, failNetwork = false, respond, initialSnap
     flush();
   }
   return { data, saved, listeners, timers, texts, release, flush, swipe, imageSources, drawn,
-    replaceSnapshot: value => { sharedSnapshot = value; },
+    replaceSnapshot: value => { sharedSnapshot = value; if (listeners.snapshotChange) listeners.snapshotChange(value); },
+    replaceSnapshotSilent: value => { sharedSnapshot = value; },
+    localPresentation: () => JSON.parse(localValues.get('aiUsage.presentation') || '{}'),
     controller: sandbox.AiUsageCard, localValues,
     visibility(hidden) {
       document.hidden = hidden; document.visibilityState = hidden ? 'hidden' : 'visible';
@@ -388,16 +391,19 @@ test('compiled AOD first frame restores the page and advances an already cached 
   runtime.flush();
   assert.equal(runtime.controller.getState().pageKey, 'minimal');
   assert.ok(runtime.drawn.includes(images[1].sharp));
-  assert.equal(runtime.saved.at(-1).wallpaperId, 'two');
+  assert.equal(runtime.localPresentation().wallpaperId, 'two');
+  assert.equal(runtime.saved.length, 0, '首帧壁纸轮换只写轻量 localStorage，不重传整份快照');
   assert.equal(runtime.requests(), 0);
   runtime.release(); await tick(); runtime.flush();
   assert.equal(runtime.controller.getState().pageKey, 'minimal');
   assert.equal(runtime.saved.at(-1).wallpaperId, 'two', 'async usage reload must not advance wallpaper again');
+  const savesBeforeSwipe = runtime.saved.length;
   runtime.controller.restorePage('provider:deepseek');
   runtime.flush();
   runtime.swipe(700, 200, 850, 200); // detail -> minimal
   assert.equal(runtime.data['display.page'], 'minimal');
-  assert.equal(runtime.saved.at(-1).page, 'minimal');
+  assert.equal(runtime.localPresentation().page, 'minimal');
+  assert.equal(runtime.saved.length, savesBeforeSwipe, '翻页不重传整份含壁纸大快照');
 });
 
 test('native visibility recovery redraws the same page and rotates once without rebuilding JS', async () => {
@@ -408,20 +414,20 @@ test('native visibility recovery redraws the same page and rotates once without 
   const runtime = card(snapshot(42), { initialSnapshot: initial });
   runtime.flush();
   assert.ok(runtime.drawn.includes(images[0].sharp));
-  const initialSaves = runtime.saved.length;
+  const initialWp = runtime.localPresentation().wallpaperId;
   runtime.visibility(false);
-  assert.equal(runtime.saved.length, initialSaves, 'native initial visible notification does not rotate twice');
+  assert.equal(runtime.localPresentation().wallpaperId, initialWp, 'native initial visible notification does not rotate twice');
   runtime.visibility(true);
   runtime.visibility(false); // AOD EXIT can arrive while the physical display is still OFF.
-  const beforeFramesResume = runtime.saved.at(-1).wallpaperId;
-  assert.equal(beforeFramesResume, 'one', 'visibility alone must not rotate before native frames resume');
+  assert.equal(runtime.localPresentation().wallpaperId, 'one', 'visibility alone must not rotate before native frames resume');
   runtime.flush(3000);
   runtime.flush(33);
   assert.equal(runtime.controller.getState().pageKey, 'minimal');
   assert.ok(runtime.drawn.includes(images[1].sharp), 'first recovery frame has the next wallpaper');
-  const saves = runtime.saved.length;
+  assert.equal(runtime.localPresentation().wallpaperId, 'two');
+  assert.equal(runtime.saved.length, 0, '亮屏轮换壁纸不重传大快照');
   runtime.visibility(false);
-  assert.equal(runtime.saved.length, saves, 'duplicate visible notifications do not rotate');
+  assert.equal(runtime.localPresentation().wallpaperId, 'two', 'duplicate visible notifications do not rotate');
   runtime.release(); await tick(); runtime.flush();
   assert.equal(runtime.saved.at(-1).wallpaperId, 'two', 'cache reload does not rotate');
 });
@@ -433,44 +439,43 @@ test('native full OFF resumes the unchanged runtime without a visibility event',
     config: { providers: [snapshot(9)] }, page: 'minimal',
     appearance: { revision: 1, images }, wallpaperId: 'two' } });
   runtime.flush();
-  const saves = runtime.saved.length;
+  const wp = runtime.localPresentation().wallpaperId;
   runtime.flush(33);
-  assert.equal(runtime.saved.length, saves, 'ordinary frames neither draw nor write snapshots');
+  assert.equal(runtime.localPresentation().wallpaperId, wp, 'ordinary frames neither draw nor rotate');
+  assert.equal(runtime.saved.length, 0);
   runtime.flush(3000); // Native display gate stops all RAF callbacks while OFF.
   runtime.flush(33);
   assert.equal(runtime.controller.getState().pageKey, 'minimal');
   assert.ok(runtime.drawn.includes(images[1].sharp));
-  assert.equal(runtime.saved.at(-1).wallpaperId, 'two');
-  const resumedSaves = runtime.saved.length;
+  assert.equal(runtime.localPresentation().wallpaperId, 'two');
+  assert.equal(runtime.saved.length, 0, '息屏恢复轮换不触发大快照上传');
   runtime.visibility(false);
   runtime.flush(33);
-  assert.equal(runtime.saved.length, resumedSaves, 'a delayed visible event does not rotate again');
+  assert.equal(runtime.localPresentation().wallpaperId, 'two', 'a delayed visible event does not rotate again');
 });
 
 test('resume applies settings snapshot before drawing even when the refresh notification was missed', async () => {
   const runtime = card(snapshot(42));
   runtime.flush();
   runtime.data['display.providers'] = '[]';
-  runtime.replaceSnapshot({ schemaVersion: 1, config: { providers: [], emptyMessage: '来源已隐藏' } });
+  runtime.replaceSnapshotSilent({ schemaVersion: 1, config: { providers: [], emptyMessage: '来源已隐藏' } });
   runtime.flush(3000);
   runtime.flush(33);
   assert.equal(runtime.controller.getState().pageKey, null);
-  assert.deepEqual(runtime.saved.at(-1).config.providers, []);
   assert.ok(!runtime.texts.includes('¥9.00'), '恢复首帧不继续显示旧来源');
   assert.equal(runtime.requests(), 0);
   runtime.release(); await tick();
 });
 
-test('running card applies changed local snapshots without a refresh event or bridge request', async () => {
+test('running card applies changed snapshots via onSnapshotChange without a refresh event or polling', async () => {
   const runtime = card(snapshot(42));
   runtime.release(); await tick(); runtime.flush();
+  const savesBefore = runtime.saved.length;
   runtime.data['display.providers'] = '[]';
   runtime.replaceSnapshot({ schemaVersion: 1, config: { providers: [], emptyMessage: '来源已隐藏' } });
-  runtime.flush(500);
-  runtime.flush(500);
   runtime.flush(33);
   assert.equal(runtime.controller.getState().pageKey, null);
-  assert.deepEqual(runtime.saved.at(-1).config.providers, []);
+  assert.equal(runtime.saved.length, savesBefore, '收到桥端快照不再反向回传 saveSnapshot');
   assert.equal(runtime.requests(), 0);
 });
 
@@ -487,20 +492,18 @@ test('running card updates wallpaper immediately when shared snapshot updates ap
   const baseConfig = JSON.parse(JSON.stringify(runtime.saved.at(-1).config));
   runtime.replaceSnapshot({ schemaVersion: 1, config: baseConfig, page: 'minimal',
     appearance: { revision: 2, images: [] } });
-  runtime.flush(1000);
   runtime.flush(33);
   assert.ok(!runtime.drawn.includes(images[0].sharp), '清空壁纸后立即切回默认纯黑背景');
-  assert.equal(runtime.saved.at(-1).wallpaperId, undefined);
+  assert.equal(runtime.localPresentation().wallpaperId, undefined);
 
   // 2) 同时变化 config（如缺少 emptyMessage）与新壁纸
   const withoutEmpty = JSON.parse(JSON.stringify(baseConfig));
   delete withoutEmpty.emptyMessage;
   runtime.replaceSnapshot({ schemaVersion: 1, config: withoutEmpty, page: 'minimal',
     appearance: { revision: 3, images: [images[1]] } });
-  runtime.flush(1000);
   runtime.flush(33);
   assert.ok(runtime.drawn.includes(images[1].sharp), 'config 与 appearance 同时变化时立即切换新壁纸');
-  assert.equal(runtime.saved.at(-1).wallpaperId, 'two');
+  assert.equal(runtime.localPresentation().wallpaperId, 'two');
 });
 
 test('immediate sleep and JS rebuild retain local page and rotation position over a stale shared snapshot', async () => {

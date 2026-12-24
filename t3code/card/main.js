@@ -23,18 +23,20 @@ function _asyncToGenerator(n) { return function () { var t = this, e = arguments
   var displayed = JSON.stringify(current.config);
   var snapshotConfig = displayed;
   var pageRevision = 0;
-  var snapshotCheckedAt = 0;
-  function publish() {
+  function publishLocal() {
     snapshotConfig = JSON.stringify(current.config);
     appearance.saveLocal(typeof localStorage === 'undefined' ? null : localStorage, current);
+  }
+  function publish() {
+    publishLocal();
     if (!bridge.card.saveSnapshot) return;
     try {
       var saved = bridge.card.saveSnapshot(current);
       if (saved && typeof saved.catch === 'function') saved.catch(function () {});
     } catch (_) {/* 保存失败不清除当前画面。 */}
   }
-  function applySharedSnapshot(deferWallpaper) {
-    var shared = bridge.card.readSnapshot ? bridge.card.readSnapshot() : null;
+  function applySharedSnapshot(deferWallpaper, incoming) {
+    var shared = incoming !== undefined ? incoming : bridge.card.readSnapshot ? bridge.card.readSnapshot() : null;
     if (!shared || !shared.config || !Array.isArray(shared.config.providers)) return;
     var serialized = JSON.stringify(shared.config);
     var configChanged = serialized !== snapshotConfig && serialized !== displayed;
@@ -56,10 +58,10 @@ function _asyncToGenerator(n) { return function () { var t = this, e = arguments
       displayed = serialized;
       card.update(current.config, function () {
         current.page = card.getState().pageKey;
-        publish();
+        publishLocal();
       });
     } else if (!deferWallpaper) {
-      publish();
+      publishLocal();
     }
   }
   function readAppearance() {
@@ -143,7 +145,7 @@ function _asyncToGenerator(n) { return function () { var t = this, e = arguments
   card.onPageChange(function (pageKey) {
     pageRevision++;
     current.page = pageKey;
-    publish();
+    publishLocal();
     var saved = bridge.storage.set(appearance.PAGE_KEY, pageKey);
     if (saved && typeof saved.catch === 'function') saved.catch(function () {});
   });
@@ -153,7 +155,7 @@ function _asyncToGenerator(n) { return function () { var t = this, e = arguments
       if (pageRevision !== initialRevision || typeof pageKey !== 'string') return;
       card.restorePage(pageKey);
       current.page = card.getState().pageKey;
-      publish();
+      publishLocal();
     }).catch(function () {});
   }
   card.onRefresh(/*#__PURE__*/_asyncToGenerator(function* () {
@@ -188,31 +190,32 @@ function _asyncToGenerator(n) { return function () { var t = this, e = arguments
     wasHidden = false;
     resumePending = false;
     lastFrame = Date.now();
-    snapshotCheckedAt = lastFrame;
     applySharedSnapshot(true);
     current.page = card.getState().pageKey;
     var restored = appearance.advance(current);
     current = restored.snapshot;
     card.setWallpaper(restored.wallpaper);
-    publish();
+    publishLocal();
     load();
   }
   document.addEventListener('visibilitychange', function () {
     if (hidden()) {
       wasHidden = true;
-      publish();
+      publishLocal();
     } else if (wasHidden) resumePending = true;
   });
   function observeFrame() {
     var time = Date.now();
-    if (!hidden() && (resumePending || lastFrame !== null && time - lastFrame > 1000)) resume();else if (!hidden() && time - snapshotCheckedAt >= 1000) {
-      snapshotCheckedAt = time;
-      applySharedSnapshot();
-    }
+    if (!hidden() && (resumePending || lastFrame !== null && time - lastFrame > 1000)) resume();
     lastFrame = time;
     window.requestAnimationFrame(observeFrame);
   }
   if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(observeFrame);
+  if (typeof bridge.card.onSnapshotChange === 'function') {
+    bridge.card.onSnapshotChange(function (shared) {
+      applySharedSnapshot(false, shared);
+    });
+  }
   bridge.card.onRefresh(function () {
     if (refreshing || loading) {
       reloadPending = true;
