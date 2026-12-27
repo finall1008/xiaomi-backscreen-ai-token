@@ -4,12 +4,27 @@ async function refresh(ctx) {
     storage: bridge.storage,
     provider: bridge.provider
   });
-  var pushSync = !!(ctx && ctx.reason === 'provider_updated');
+  var pushSync = !!(ctx && ctx.trigger === 'provider_updated');
+  var requestedAuthority = ctx && typeof ctx.authority === 'string' && ctx.authority.trim()
+    ? ctx.authority.trim()
+    : undefined;
+  if (pushSync && requestedAuthority) {
+    var providers = await client.discover();
+    var matched = false;
+    for (var i = 0; i < providers.length; i++) {
+      if (providers[i].authority === requestedAuthority) {
+        matched = true;
+        break;
+      }
+    }
+    // 忽略非 T3 Code 提供方的推送，避免向其它提供方发 refresh 造成跨模块死循环。
+    if (!matched) return;
+  }
   var syncError = null;
   try {
     await client.sync({
       refresh: !pushSync,
-      authority: ctx && typeof ctx.authority === 'string' && ctx.authority ? ctx.authority : undefined
+      authority: requestedAuthority
     });
   } catch (err) {
     syncError = err;

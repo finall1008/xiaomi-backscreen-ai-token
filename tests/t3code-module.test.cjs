@@ -285,10 +285,17 @@ test('background runner uses get_snapshot on push triggers and refresh on period
   const ctx = vm.createContext(sandbox);
   vm.runInContext(text('background/main.js'), ctx, { filename: 'background/main.js' });
 
-  await sandbox.refresh({ reason: 'provider_updated', authority: 'com.t3tools.t3code.preview.rear_card_provider' });
+  await sandbox.refresh({ trigger: 'provider_updated', authority: 'com.t3tools.t3code.preview.rear_card_provider' });
   assert.equal(calls[0].method, 'get_snapshot');
   assert.equal(snapshots.at(-1).config.title, 'T3 Code 用量');
   assert.equal(snapshots.at(-1).config.providers[0].logoAsset, 'assets/openai.png');
+
+  // 非 T3 Code 提供方的推送必须直接忽略，既不调用对方 provider 也不覆写快照。
+  const callsBeforeUnrelated = calls.length;
+  const snapshotsBeforeUnrelated = snapshots.length;
+  await sandbox.refresh({ trigger: 'provider_updated', authority: 'dev.finall.ninebotrearcard.provider' });
+  assert.equal(calls.length, callsBeforeUnrelated);
+  assert.equal(snapshots.length, snapshotsBeforeUnrelated);
 
   await sandbox.refresh();
   assert.equal(calls[1].method, 'refresh');
